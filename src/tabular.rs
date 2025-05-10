@@ -95,6 +95,23 @@ impl Score {
 
         Self(value.clamp(0.0, 1.0))
     }
+
+    /// Returns true if this score is better than the other score.
+    /// A score is considered better if its value is greater.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use corsett::Score;
+    ///
+    /// assert!(Score::SUBSTANTIAL.is_better_than(&Score::BASIC));
+    /// assert!(Score::PERFECT.is_better_than(&Score::SUBSTANTIAL));
+    /// assert!(!Score::MINIMAL.is_better_than(&Score::BASIC));
+    /// assert!(!Score::BASIC.is_better_than(&Score::BASIC)); // Equal scores
+    /// ```
+    pub fn is_better_than(&self, other: &Self) -> bool {
+        self.0 > other.0
+    }
 }
 
 impl From<Score> for f32 {
@@ -106,6 +123,49 @@ impl From<Score> for f32 {
 impl From<f32> for Score {
     fn from(value: f32) -> Self {
         Score::new(value)
+    }
+}
+
+/// Convert a Score to an f64
+///
+/// # Examples
+///
+/// ```
+/// use corsett::Score;
+///
+/// let score = Score::PERFECT;
+/// let value: f64 = score.into();
+/// assert_eq!(value, 1.0);
+/// ```
+impl From<Score> for f64 {
+    fn from(score: Score) -> Self {
+        score.0 as f64
+    }
+}
+
+/// Create a Score from an f64 value
+///
+/// # Examples
+///
+/// ```
+/// use corsett::Score;
+///
+/// // Regular conversions
+/// let score: Score = 0.75_f64.into();
+/// assert_eq!(f32::from(score), 0.75);
+///
+/// // Handle special values
+/// assert_eq!(Score::USELESS, f64::NAN.into());
+/// assert_eq!(Score::PERFECT, f64::INFINITY.into());
+/// assert_eq!(Score::USELESS, f64::NEG_INFINITY.into());
+///
+/// // Clamp values
+/// assert_eq!(Score::PERFECT, 1.5_f64.into());
+/// assert_eq!(Score::USELESS, (-0.5_f64).into());
+/// ```
+impl From<f64> for Score {
+    fn from(value: f64) -> Self {
+        Score::new(value as f32)
     }
 }
 
