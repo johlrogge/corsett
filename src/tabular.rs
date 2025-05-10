@@ -20,7 +20,7 @@ impl ShortenResult {
     }
 }
 
-#[derive(PartialEq, PartialOrd, Clone, Copy, Debug)]
+#[derive(PartialEq, Clone, Copy, Debug)]
 pub struct Score(f32);
 
 impl Score {
@@ -172,6 +172,86 @@ impl From<f64> for Score {
 impl Display for Score {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
+    }
+}
+
+/// Score implements Eq, guaranteeing reflexivity, symmetry, and transitivity.
+///
+/// # Examples
+///
+/// ```
+/// use corsett::Score;
+/// use std::collections::BTreeSet; // Using BTreeSet instead of HashSet
+///
+/// // Scores can be used in collections requiring Eq
+/// let mut scores = BTreeSet::new();
+/// scores.insert(Score::PERFECT);
+/// scores.insert(Score::BASIC);
+///
+/// assert!(scores.contains(&Score::PERFECT));
+/// ```
+impl Eq for Score {}
+
+/// Score implements PartialOrd, allowing scores to be compared.
+///
+/// # Examples
+///
+/// ```
+/// use corsett::Score;
+///
+/// // Basic comparisons
+/// assert!(Score::PERFECT > Score::BASIC);
+/// assert!(Score::USELESS < Score::MINIMAL);
+/// assert!(Score::BASIC <= Score::BASIC);
+/// assert!(Score::SUBSTANTIAL >= Score::INFORMATIVE);
+///
+/// // Sorting works as expected
+/// let mut scores = vec![Score::SUBSTANTIAL, Score::USELESS, Score::BASIC];
+/// scores.sort_by(|a, b| a.partial_cmp(b).unwrap());
+/// assert_eq!(scores, vec![Score::USELESS, Score::BASIC, Score::SUBSTANTIAL]);
+/// ```
+#[allow(clippy::non_canonical_partial_ord_impl)]
+impl PartialOrd for Score {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        // Since we've guaranteed no NaN values, this will never return None
+        self.0.partial_cmp(&other.0)
+    }
+}
+
+/// Score implements Ord, providing total ordering.
+///
+/// # Examples
+///
+/// ```
+/// use corsett::Score;
+/// use std::collections::BTreeSet;
+/// use std::cmp::Ordering;
+///
+/// // Direct comparison with cmp
+/// assert_eq!(Score::PERFECT.cmp(&Score::BASIC), Ordering::Greater);
+/// assert_eq!(Score::MINIMAL.cmp(&Score::BASIC), Ordering::Less);
+/// assert_eq!(Score::INFORMATIVE.cmp(&Score::INFORMATIVE), Ordering::Equal);
+///
+/// // Scores can be used in ordered collections
+/// let mut scores = BTreeSet::new();
+/// scores.insert(Score::USELESS);
+/// scores.insert(Score::PERFECT);
+/// scores.insert(Score::BASIC);
+///
+/// // Scores are ordered from lowest to highest
+/// let scores_vec: Vec<Score> = scores.into_iter().collect();
+/// assert_eq!(scores_vec, vec![Score::USELESS, Score::BASIC, Score::PERFECT]);
+///
+/// // Max and min work with regular methods too
+/// let scores = vec![Score::MINIMAL, Score::BASIC, Score::SUBSTANTIAL];
+/// assert_eq!(scores.iter().max(), Some(&Score::SUBSTANTIAL));
+/// assert_eq!(scores.iter().min(), Some(&Score::MINIMAL));
+/// ```
+impl Ord for Score {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // Since we've guaranteed no NaN values through our constructor,
+        // we can safely unwrap the Option from partial_cmp
+        self.partial_cmp(other).unwrap()
     }
 }
 
