@@ -1,5 +1,6 @@
 mod tabular;
 
 pub use tabular::{
-    ColumnSizingConfigBuilder, RemovalPolicy, Row, Score, Shorten, ShortenResult, resize_columns,
+    ColumnSizingConfigBuilder, RemovalPolicy, Row, Score, ScoreLevel, Shorten, ShortenResult,
+    resize_columns,
 };

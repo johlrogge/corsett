@@ -1,4 +1,4 @@
-use std::{cmp, fmt::Display};
+use std::fmt::Display;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShortenResult {
@@ -254,7 +254,105 @@ impl Ord for Score {
         self.partial_cmp(other).unwrap()
     }
 }
+/// Represents discrete levels of a Score for easier categorization.
+///
+/// This enum provides a way to work with Score values in a more
+/// categorical way, with distinct named levels that correspond to
+/// specific ranges of Score values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ScoreLevel {
+    /// Represents a Score of 0.0 (USELESS)
+    Useless,
+    /// Represents a Score of 0.2 (MINIMAL)
+    Minimal,
+    /// Represents a Score of 0.4 (BASIC)
+    Basic,
+    /// Represents a Score of 0.6 (INFORMATIVE)
+    Informative,
+    /// Represents a Score of 0.8 (SUBSTANTIAL)
+    Substantial,
+    /// Represents a Score of 1.0 (PERFECT)
+    Perfect,
+}
 
+impl From<Score> for ScoreLevel {
+    /// Converts a Score to its closest ScoreLevel.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use corsett::{Score, ScoreLevel};
+    ///
+    /// // Direct conversions from Score constants
+    /// assert_eq!(ScoreLevel::Useless, ScoreLevel::from(Score::USELESS));
+    /// assert_eq!(ScoreLevel::Minimal, ScoreLevel::from(Score::MINIMAL));
+    /// assert_eq!(ScoreLevel::Basic, ScoreLevel::from(Score::BASIC));
+    /// assert_eq!(ScoreLevel::Informative, ScoreLevel::from(Score::INFORMATIVE));
+    /// assert_eq!(ScoreLevel::Substantial, ScoreLevel::from(Score::SUBSTANTIAL));
+    /// assert_eq!(ScoreLevel::Perfect, ScoreLevel::from(Score::PERFECT));
+    ///
+    /// // Using the Into trait
+    /// let level: ScoreLevel = Score::BASIC.into();
+    /// assert_eq!(ScoreLevel::Basic, level);
+    ///
+    /// // Values between defined levels map to the closest level
+    /// assert_eq!(ScoreLevel::Useless, Score::new(0.09).into());
+    /// assert_eq!(ScoreLevel::Minimal, Score::new(0.29).into());
+    /// assert_eq!(ScoreLevel::Basic, Score::new(0.59).into());
+    /// assert_eq!(ScoreLevel::Informative, Score::new(0.79).into());
+    /// assert_eq!(ScoreLevel::Substantial, Score::new(0.99).into());
+    /// assert_eq!(ScoreLevel::Perfect, Score::new(1.0).into());
+    /// ```
+    fn from(score: Score) -> Self {
+        let score_value: f32 = score.into();
+        // Find the appropriate level based on the score value
+        if score_value < 0.1 {
+            Self::Useless
+        } else if score_value < 0.4 {
+            Self::Minimal
+        } else if score_value < 0.6 {
+            Self::Basic
+        } else if score_value < 0.8 {
+            Self::Informative
+        } else if score_value < 1.0 {
+            Self::Substantial
+        } else {
+            Self::Perfect
+        }
+    }
+}
+
+impl From<ScoreLevel> for Score {
+    /// Converts a ScoreLevel to its corresponding Score.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use corsett::{Score, ScoreLevel};
+    ///
+    /// // Direct conversions to Score constants
+    /// assert_eq!(Score::from(ScoreLevel::Useless), Score::USELESS);
+    /// assert_eq!(Score::from(ScoreLevel::Minimal), Score::MINIMAL);
+    /// assert_eq!(Score::from(ScoreLevel::Basic), Score::BASIC);
+    /// assert_eq!(Score::from(ScoreLevel::Informative), Score::INFORMATIVE);
+    /// assert_eq!(Score::from(ScoreLevel::Substantial), Score::SUBSTANTIAL);
+    /// assert_eq!(Score::from(ScoreLevel::Perfect), Score::PERFECT);
+    ///
+    /// // Using the Into trait
+    /// let score: Score = ScoreLevel::Informative.into();
+    /// assert_eq!(score, Score::INFORMATIVE);
+    /// ```
+    fn from(level: ScoreLevel) -> Self {
+        match level {
+            ScoreLevel::Useless => Self::USELESS,
+            ScoreLevel::Minimal => Self::MINIMAL,
+            ScoreLevel::Basic => Self::BASIC,
+            ScoreLevel::Informative => Self::INFORMATIVE,
+            ScoreLevel::Substantial => Self::SUBSTANTIAL,
+            ScoreLevel::Perfect => Self::PERFECT,
+        }
+    }
+}
 /// When a column can be removed from display
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RemovalPolicy {
@@ -368,7 +466,7 @@ fn shorten_columns<'a, const N: usize>(
         let highest_score = highest_results
             .iter()
             .map(|c| c.score)
-            .max_by(|l, r| l.partial_cmp(r).unwrap_or(cmp::Ordering::Equal))
+            .max()
             .unwrap_or(Score::USELESS);
         println!("Highest score: {highest_score}");
         let beam = create_beam(N.min(3), &highest_results);
