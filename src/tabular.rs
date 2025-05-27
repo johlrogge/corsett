@@ -18,6 +18,16 @@ impl ShortenResult {
             other
         }
     }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.length
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
