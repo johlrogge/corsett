@@ -1,8 +1,8 @@
-use crate::{Score, ScoreLevel, ShortenResult};
+use crate::{Score, ShortenResult};
 
 use super::ShortenAlgorithm;
 
-struct FreeText();
+pub struct FreeText();
 
 impl ShortenAlgorithm for FreeText {
     fn shorten_more_than<T: AsRef<str>>(

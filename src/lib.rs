@@ -1,4 +1,4 @@
-mod shorterner;
+pub mod shortener;
 mod tabular;
 
 pub use tabular::{
