@@ -657,23 +657,26 @@ mod tests {
         impl Shorten for String {
             fn unshortened(&self) -> ShortenResult {
                 ShortenResult {
-                    length: self.len(),
+                    length: self.chars().count(), // Fixed: use chars().count() instead of len()
                     score: Score::PERFECT,
                 }
             }
 
             fn shorten_more_than(&self, score: Score) -> Option<ShortenResult> {
-                let new_len = (score.0 * (self.len() as f32)).trunc() as usize - 1;
-                Some(ShortenResult {
-                    length: new_len,
-                    score: ((new_len as f32) / (self.len() as f32)).into(),
-                })
+                let char_count = self.chars().count(); // Fixed: use chars().count() instead of len()
+                let new_len = (score.0 * (char_count as f32)).trunc() as usize - 1;
+                if new_len > 0 && new_len < char_count {
+                    Some(ShortenResult {
+                        length: new_len,
+                        score: ((new_len as f32) / (char_count as f32)).into(),
+                    })
+                } else {
+                    None
+                }
             }
 
             fn do_shorten(&self, new_len: usize) -> String {
-                let mut res = self.clone();
-                res.truncate(new_len);
-                res
+                self.chars().take(new_len).collect() // Fixed: use chars().take() instead of truncate()
             }
         }
 
@@ -682,23 +685,26 @@ mod tests {
         impl Shorten for DoubleValueText {
             fn unshortened(&self) -> ShortenResult {
                 ShortenResult {
-                    length: self.0.len(),
+                    length: self.0.chars().count(), // Fixed: use chars().count() instead of len()
                     score: Score::PERFECT,
                 }
             }
 
             fn shorten_more_than(&self, score: Score) -> Option<ShortenResult> {
-                let new_len = (score.0 * (self.0.len() as f32)).trunc() as usize - 1;
-                Some(ShortenResult {
-                    length: new_len,
-                    score: (((new_len * 2) as f32) / (self.0.len() as f32)).into(),
-                })
+                let char_count = self.0.chars().count(); // Fixed: use chars().count() instead of len()
+                let new_len = (score.0 * (char_count as f32)).trunc() as usize - 1;
+                if new_len > 0 && new_len < char_count {
+                    Some(ShortenResult {
+                        length: new_len,
+                        score: (((new_len * 2) as f32) / (char_count as f32)).into(),
+                    })
+                } else {
+                    None
+                }
             }
 
             fn do_shorten(&self, new_len: usize) -> String {
-                let mut res = self.0.clone();
-                res.truncate(new_len);
-                res
+                self.0.chars().take(new_len).collect() // Fixed: use chars().take() instead of truncate()
             }
         }
 

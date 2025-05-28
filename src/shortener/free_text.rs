@@ -9,7 +9,8 @@ impl ShortenAlgorithm for FreeText {
         text: &T,
         score: crate::Score,
     ) -> Option<crate::ShortenResult> {
-        let text_length = text.as_ref().len();
+        let text_ref = text.as_ref();
+        let text_length = text_ref.chars().count(); // Fixed: use chars().count() instead of len()
         let scored_length = text_length as f32 * f32::from(score);
         let scored_length = (scored_length as isize) - 1;
 
@@ -23,7 +24,8 @@ impl ShortenAlgorithm for FreeText {
     }
 
     fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String {
-        text.as_ref()[0..to_length].to_string()
+        // Fixed: use chars().take() instead of byte slicing
+        text.as_ref().chars().take(to_length).collect()
     }
 }
 
@@ -63,6 +65,163 @@ pub mod tests {
                 FreeText::do_shorten(&STRING_TO_SHORTEN, shortened.unwrap().len()),
                 "012".to_string()
             );
+        }
+    }
+
+    mod utf8_safety {
+        use super::*;
+
+        #[test]
+        fn handles_emoji_correctly() {
+            let text = "Hello 👋 World";
+            // Text has 13 characters (not 15 bytes)
+
+            // Test shorten_more_than
+            let result = FreeText::shorten_more_than(&text, Score::new(0.5)).unwrap();
+            assert_eq!(result.len(), 5); // floor(13 * 0.5) - 1 = 5
+
+            // Test do_shorten - should not panic
+            let shortened = FreeText::do_shorten(&text, 7);
+            assert_eq!(shortened, "Hello 👋");
+            assert_eq!(shortened.chars().count(), 7);
+        }
+
+        #[test]
+        fn handles_accented_characters() {
+            let text = "Café au lait";
+
+            // Should handle the é correctly
+            let shortened = FreeText::do_shorten(&text, 4);
+            assert_eq!(shortened, "Café");
+            assert_eq!(shortened.chars().count(), 4);
+        }
+
+        #[test]
+        fn handles_chinese_characters() {
+            let text = "你好世界 Hello";
+
+            let result = FreeText::shorten_more_than(&text, Score::new(0.5)).unwrap();
+            let shortened = FreeText::do_shorten(&text, result.len());
+            assert_eq!(shortened.chars().count(), result.len());
+        }
+
+        #[test]
+        fn handles_mixed_utf8() {
+            let test_cases = vec![
+                ("🎉🎊🎈", 2, "🎉🎊"),
+                ("abc😀def", 4, "abc😀"),
+                // Note: Flag emojis like 🇺🇸 are composed of 2 Unicode scalar values each
+                ("🇺🇸🇬🇧🇯🇵", 2, "🇺🇸"), // Takes 2 chars = 1 flag
+                ("é́é̀ê̂", 2, "é́"),     // Combining characters
+            ];
+
+            for (input, length, expected) in test_cases {
+                let shortened = FreeText::do_shorten(&input, length);
+                assert_eq!(
+                    shortened, expected,
+                    "Failed for input '{}' with length {}",
+                    input, length
+                );
+                assert_eq!(shortened.chars().count(), length);
+            }
+        }
+
+        #[test]
+        fn no_panic_on_various_lengths() {
+            let tricky_strings = vec![
+                "Hello 👋 World! 🌍",
+                "Café ☕ très bon",
+                "🎉🎊🎈🎁🎀",
+                "你好世界",
+                "مرحبا بالعالم", // Arabic
+                "🏳️‍🌈🏳️‍⚧️",          // Complex emoji
+            ];
+
+            for text in tricky_strings {
+                let char_count = text.chars().count();
+
+                // Test that do_shorten doesn't panic for any length
+                for i in 0..char_count + 5 {
+                    let shortened = FreeText::do_shorten(&text, i);
+                    assert!(shortened.chars().count() <= i);
+                    assert!(shortened.chars().count() <= char_count);
+                }
+            }
+        }
+
+        #[test]
+        fn flag_emoji_char_count() {
+            // This test documents that flag emojis are composed of multiple chars
+            assert_eq!("🇺🇸".chars().count(), 2); // Each flag = 2 regional indicator symbols
+            assert_eq!("🇺🇸🇬🇧".chars().count(), 4); // 2 flags = 4 chars
+            assert_eq!("🇺🇸🇬🇧🇯🇵".chars().count(), 6); // 3 flags = 6 chars
+        }
+
+        #[test]
+        fn shorten_more_than_calculates_correctly_for_utf8() {
+            let text = "Hello 👋 World"; // 13 characters
+
+            // Test various scores
+            let test_cases = vec![
+                (Score::new(0.9), Some(10)), // floor(13 * 0.9) - 1 = 10
+                (Score::new(0.5), Some(5)),  // floor(13 * 0.5) - 1 = 5
+                (Score::new(0.3), Some(2)),  // floor(13 * 0.3) - 1 = 2
+                (Score::new(0.1), Some(0)),  // floor(13 * 0.1) - 1 = 0 (returns Some(0))
+                (Score::new(0.07), None),    // floor(13 * 0.07) - 1 = -1 (returns None)
+            ];
+
+            for (score, expected_len) in test_cases {
+                let result = FreeText::shorten_more_than(&text, score);
+                match expected_len {
+                    None => assert_eq!(result, None, "Expected None for score {}", score),
+                    Some(len) => {
+                        assert!(result.is_some(), "Expected Some for score {}", score);
+                        assert_eq!(
+                            result.unwrap().len(),
+                            len,
+                            "Wrong length for score {}",
+                            score
+                        );
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn empty_string_edge_cases() {
+            // Empty string tests
+            assert_eq!(FreeText::do_shorten(&"", 0), "");
+            assert_eq!(FreeText::do_shorten(&"", 10), "");
+            assert_eq!(FreeText::shorten_more_than(&"", Score::PERFECT), None);
+        }
+
+        #[test]
+        fn consistency_between_methods() {
+            let test_strings = vec![
+                "Simple ASCII",
+                "Café français",
+                "Emoji 😀 test 🎉",
+                "混合 text 测试",
+            ];
+
+            for text in test_strings {
+                for score_value in [0.2, 0.4, 0.6, 0.8] {
+                    let score = Score::new(score_value);
+
+                    if let Some(result) = FreeText::shorten_more_than(&text, score) {
+                        let shortened = FreeText::do_shorten(&text, result.len());
+
+                        // Verify the shortened text has the expected character count
+                        assert_eq!(shortened.chars().count(), result.len());
+
+                        // Verify the shortened text is a prefix of the original
+                        // (unless it's empty, which is also valid)
+                        if !shortened.is_empty() {
+                            assert!(text.starts_with(&shortened));
+                        }
+                    }
+                }
+            }
         }
     }
 }
