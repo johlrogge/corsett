@@ -10,7 +10,7 @@ impl ShortenAlgorithm for FreeText {
         score: crate::Score,
     ) -> Option<crate::ShortenResult> {
         let text_ref = text.as_ref();
-        let text_length = text_ref.chars().count(); // Fixed: use chars().count() instead of len()
+        let text_length = text_ref.chars().count();
         let scored_length = text_length as f32 * f32::from(score);
         let scored_length = (scored_length as isize) - 1;
 
@@ -24,7 +24,6 @@ impl ShortenAlgorithm for FreeText {
     }
 
     fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String {
-        // Fixed: use chars().take() instead of byte slicing
         text.as_ref().chars().take(to_length).collect()
     }
 }

@@ -1,4 +1,4 @@
-use crate::{Score, Shorten, ShortenResult};
+use crate::{Score, ShortenAny, ShortenResult};
 
 /// When a column can be removed from display
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -10,7 +10,7 @@ pub enum RemovalPolicy {
 }
 
 pub trait Row<const L: usize> {
-    fn get_cell(&self, index: usize) -> &dyn Shorten;
+    fn get_cell(&self, index: usize) -> &dyn ShortenAny;
 }
 
 /// Configuration for the column sizing algorithm
@@ -68,7 +68,7 @@ impl<const N: usize> Default for ColumnSizingConfigBuilder<N> {
     }
 }
 
-type Column<'a> = Vec<(ShortenResult, &'a dyn Shorten)>;
+type Column<'a> = Vec<(ShortenResult, &'a dyn ShortenAny)>;
 type Columns<'a> = Vec<Column<'a>>;
 
 fn shorten_columns<'a, const N: usize>(
@@ -185,7 +185,7 @@ pub fn resize_columns<const N: usize>(
         let mut row = vec![];
 
         for column_index in 0..N {
-            let column: &Vec<(ShortenResult, &dyn Shorten)> =
+            let column: &Vec<(ShortenResult, &dyn ShortenAny)> =
                 shortened_columns.get(column_index).unwrap();
             let (ShortenResult { length, score: _ }, shortener) = column.get(row_index).unwrap();
             row.push(shortener.do_shorten(*length));
@@ -201,7 +201,7 @@ fn create_full_size_columns<const N: usize>(rows: &[impl Row<N>]) -> Columns {
     let mut columns: Columns = vec![];
 
     for column in 0..N {
-        let mut unshortened_column: Vec<(ShortenResult, &dyn Shorten)> = Vec::with_capacity(N);
+        let mut unshortened_column: Vec<(ShortenResult, &dyn ShortenAny)> = Vec::with_capacity(N);
         for row in rows {
             let cell = row.get_cell(column).unshortened();
             unshortened_column.push((cell, row.get_cell(column)));
@@ -284,45 +284,17 @@ mod tests {
 
     mod single_str_column {
         use super::*;
+        use crate::shortener::FreeText;
+        use crate::{Shorten, ShortenAlgorithm};
 
         impl Shorten for String {
-            fn unshortened(&self) -> ShortenResult {
-                ShortenResult {
-                    length: self.chars().count(), // Fixed: use chars().count() instead of len()
-                    score: Score::PERFECT,
-                }
-            }
-
-            fn shorten_more_than(&self, score: Score) -> Option<ShortenResult> {
-                let char_count = self.chars().count(); // Fixed: use chars().count() instead of len()
-                let new_len = (score.0 * (char_count as f32)).trunc() as usize - 1;
-                if new_len > 0 && new_len < char_count {
-                    Some(ShortenResult {
-                        length: new_len,
-                        score: ((new_len as f32) / (char_count as f32)).into(),
-                    })
-                } else {
-                    None
-                }
-            }
-
-            fn do_shorten(&self, new_len: usize) -> String {
-                self.chars().take(new_len).collect() // Fixed: use chars().take() instead of truncate()
-            }
+            type A = FreeText;
         }
 
-        struct DoubleValueText(String);
-
-        impl Shorten for DoubleValueText {
-            fn unshortened(&self) -> ShortenResult {
-                ShortenResult {
-                    length: self.0.chars().count(), // Fixed: use chars().count() instead of len()
-                    score: Score::PERFECT,
-                }
-            }
-
-            fn shorten_more_than(&self, score: Score) -> Option<ShortenResult> {
-                let char_count = self.0.chars().count(); // Fixed: use chars().count() instead of len()
+        struct ExpensiveFreeTextAlgorithm();
+        impl ShortenAlgorithm for ExpensiveFreeTextAlgorithm {
+            fn shorten_more_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
+                let char_count = text.as_ref().chars().count(); // Fixed: use chars().count() instead of len()
                 let new_len = (score.0 * (char_count as f32)).trunc() as usize - 1;
                 if new_len > 0 && new_len < char_count {
                     Some(ShortenResult {
@@ -334,13 +306,24 @@ mod tests {
                 }
             }
 
-            fn do_shorten(&self, new_len: usize) -> String {
-                self.0.chars().take(new_len).collect() // Fixed: use chars().take() instead of truncate()
+            fn do_shorten<T: AsRef<str>>(text: &T, new_len: usize) -> String {
+                text.as_ref().chars().take(new_len).collect()
             }
         }
 
+        struct DoubleValueText(String);
+        impl AsRef<str> for DoubleValueText {
+            fn as_ref(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl Shorten for DoubleValueText {
+            type A = ExpensiveFreeTextAlgorithm;
+        }
+
         impl<const N: usize> Row<N> for [String; N] {
-            fn get_cell(&self, index: usize) -> &dyn Shorten {
+            fn get_cell(&self, index: usize) -> &dyn ShortenAny {
                 &self[index]
             }
         }
@@ -377,7 +360,7 @@ mod tests {
             use super::*;
             struct NormalAndDouble(String, DoubleValueText);
             impl Row<2> for NormalAndDouble {
-                fn get_cell(&self, index: usize) -> &dyn Shorten {
+                fn get_cell(&self, index: usize) -> &dyn ShortenAny {
                     match index {
                         0 => &self.0,
                         1 => &self.1,

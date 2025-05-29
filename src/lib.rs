@@ -369,8 +369,43 @@ impl From<ScoreLevel> for Score {
     }
 }
 
-pub trait Shorten {
+pub trait ShortenAlgorithm {
+    fn shorten_more_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult>;
+    fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String;
+}
+
+pub trait Shorten: AsRef<str> {
+    type A: ShortenAlgorithm;
+    fn shorten_more_than(&self, score: Score) -> Option<ShortenResult> {
+        Self::A::shorten_more_than(&self, score)
+    }
+    fn unshortened(&self) -> ShortenResult {
+        ShortenResult::new(self.as_ref().chars().count(), Score::PERFECT)
+    }
+    fn do_shorten(&self, to_length: usize) -> String {
+        Self::A::do_shorten(&self, to_length)
+    }
+}
+
+pub trait ShortenAny {
     fn shorten_more_than(&self, score: Score) -> Option<ShortenResult>;
     fn unshortened(&self) -> ShortenResult;
     fn do_shorten(&self, to_length: usize) -> String;
+}
+
+impl<T> ShortenAny for T
+where
+    T: Shorten,
+{
+    fn shorten_more_than(&self, score: Score) -> Option<ShortenResult> {
+        Shorten::shorten_more_than(self, score)
+    }
+
+    fn unshortened(&self) -> ShortenResult {
+        Shorten::unshortened(self)
+    }
+
+    fn do_shorten(&self, to_length: usize) -> String {
+        Shorten::do_shorten(self, to_length)
+    }
 }
