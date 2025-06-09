@@ -288,7 +288,7 @@ mod tests {
         use crate::{Shorten, ShortenAlgorithm};
 
         impl Shorten for String {
-            type A = FreeText;
+            type Algorithm = FreeText;
         }
 
         struct ExpensiveFreeTextAlgorithm();
@@ -319,7 +319,7 @@ mod tests {
         }
 
         impl Shorten for DoubleValueText {
-            type A = ExpensiveFreeTextAlgorithm;
+            type Algorithm = ExpensiveFreeTextAlgorithm;
         }
 
         impl<const N: usize> Row<N> for [String; N] {

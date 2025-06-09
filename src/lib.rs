@@ -33,6 +33,25 @@ impl ShortenResult {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Returns the quality score of this shortening result.
+    ///
+    /// The score represents how much of the original information is retained
+    /// in the shortened text, where 1.0 is perfect (no information loss) and
+    /// 0.0 is useless (all information lost).
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use corsett::{ShortenResult, Score};
+    ///
+    /// let result = ShortenResult::new(10, Score::SUBSTANTIAL);
+    /// assert_eq!(result.score(), Score::SUBSTANTIAL);
+    /// ```
+    #[must_use]
+    pub fn score(&self) -> Score {
+        self.score
+    }
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -369,28 +388,221 @@ impl From<ScoreLevel> for Score {
     }
 }
 
-pub trait ShortenAlgorithm {
-    fn shorten_more_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult>;
-    fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String;
-}
+/// A trait for types that can be shortened using a specific algorithm.
+///
+/// This trait provides a clean way to associate a shortening algorithm with a type.
+/// The algorithm determines how the text is shortened and how the quality of the
+/// shortened text is scored.
+///
+/// # Examples
+///
+/// ```rust
+/// use corsett::{Shorten, Score, shortener::FreeText};
+///
+/// // Create a newtype to implement Shorten on
+/// struct MyText(String);
+///
+/// impl AsRef<str> for MyText {
+///     fn as_ref(&self) -> &str {
+///         &self.0
+///     }
+/// }
+///
+/// // Now you can implement Shorten for your own type
+/// impl Shorten for MyText {
+///     type Algorithm = FreeText;
+/// }
+///
+/// let text = MyText("Hello, world!".to_string());
+/// let result = text.shorten_more_than(Score::BASIC);
+/// assert!(result.is_some());
+///
+/// let shortened = text.do_shorten(5);
+/// assert_eq!(shortened, "Hello");
+/// ```
+pub trait Shorten: AsRef<str> + Sized {
+    /// The algorithm used to shorten this type of text.
+    type Algorithm: ShortenAlgorithm;
 
-pub trait Shorten: AsRef<str> {
-    type A: ShortenAlgorithm;
+    /// Attempts to shorten the text to achieve a quality score better than the given threshold.
+    ///
+    /// Returns `Some(ShortenResult)` if the text can be shortened while maintaining
+    /// a score better than the threshold, or `None` if no suitable shortening is possible.
+    ///
+    /// # Arguments
+    ///
+    /// * `score` - The minimum quality score threshold
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # use corsett::{Shorten, Score, shortener::FreeText};
+    /// # struct MyText(String);
+    /// # impl AsRef<str> for MyText {
+    /// #     fn as_ref(&self) -> &str { &self.0 }
+    /// # }
+    /// # impl Shorten for MyText { type Algorithm = FreeText; }
+    /// let text = MyText("This is a long sentence".to_string());
+    ///
+    /// let result = text.shorten_more_than(Score::BASIC);
+    /// assert!(result.is_some());
+    ///
+    /// let result = result.unwrap();
+    /// assert!(result.len() < 23); // Shorter than original
+    /// assert!(result.score() < Score::BASIC); // Better than threshold
+    /// ```
     fn shorten_more_than(&self, score: Score) -> Option<ShortenResult> {
-        Self::A::shorten_more_than(&self, score)
+        Self::Algorithm::shorten_more_than(self, score)
     }
+
+    /// Returns the result representing the unshortened (original) text.
+    ///
+    /// This always returns a `ShortenResult` with the full character count and perfect score.
     fn unshortened(&self) -> ShortenResult {
         ShortenResult::new(self.as_ref().chars().count(), Score::PERFECT)
     }
+
+    /// Shortens the text to the specified length.
+    ///
+    /// # Arguments
+    ///
+    /// * `to_length` - The target length in Unicode characters (not bytes)
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # use corsett::{Shorten, shortener::FreeText};
+    /// # struct MyText(String);
+    /// # impl AsRef<str> for MyText {
+    /// #     fn as_ref(&self) -> &str { &self.0 }
+    /// # }
+    /// # impl Shorten for MyText { type Algorithm = FreeText; }
+    /// let text = MyText("Hello, world!".to_string());
+    /// let shortened = text.do_shorten(5);
+    /// assert_eq!(shortened, "Hello");
+    /// ```
     fn do_shorten(&self, to_length: usize) -> String {
-        Self::A::do_shorten(&self, to_length)
+        Self::Algorithm::do_shorten(self, to_length)
     }
 }
 
+/// A trait object-safe version of text shortening functionality.
+///
+/// This trait provides the same functionality as [`Shorten`] but without generic
+/// parameters, making it suitable for use in trait objects (`&dyn ShortenAny`).
+/// This enables collections of different text types with different shortening
+/// algorithms to be handled uniformly.
+///
+/// Most types should not implement this trait directly. Instead, implement
+/// [`Shorten`] and this trait will be automatically implemented via a blanket
+/// implementation.
+///
+/// # Examples
+///
+/// ```rust
+/// use corsett::{ShortenAny, Score, Shorten, shortener::FreeText};
+///
+/// // Create newtypes to implement Shorten on
+/// struct MyText(String);
+/// struct MyOtherText(String);
+///
+/// impl AsRef<str> for MyText {
+///     fn as_ref(&self) -> &str { &self.0 }
+/// }
+///
+/// impl AsRef<str> for MyOtherText {
+///     fn as_ref(&self) -> &str { &self.0 }
+/// }
+///
+/// // Implement Shorten for your types
+/// impl Shorten for MyText {
+///     type Algorithm = FreeText;
+/// }
+///
+/// impl Shorten for MyOtherText {
+///     type Algorithm = FreeText; // Could be a different algorithm
+/// }
+///
+/// let my_text = MyText("First text".to_string());
+/// let my_other_text = MyOtherText("Second text".to_string());
+///
+/// // Now different types with different algorithms can be in the same collection
+/// let texts: Vec<&dyn ShortenAny> = vec![
+///     &my_text,
+///     &my_other_text,
+/// ];
+///
+/// for text in texts {
+///     let result = text.shorten_more_than(Score::BASIC);
+///     assert!(result.is_some());
+///     
+///     let shortened = text.do_shorten(5);
+///     assert_eq!(shortened.len(), 5);
+/// }
+/// ```
 pub trait ShortenAny {
+    /// Attempts to shorten the text to achieve a quality score better than the given threshold.
     fn shorten_more_than(&self, score: Score) -> Option<ShortenResult>;
+
+    /// Returns the result representing the unshortened (original) text.
     fn unshortened(&self) -> ShortenResult;
+
+    /// Shortens the text to the specified length.
     fn do_shorten(&self, to_length: usize) -> String;
+}
+
+/// Defines how a particular algorithm shortens text.
+///
+/// This trait encapsulates the logic for how text should be shortened and how
+/// the quality of shortened text should be scored. Different algorithms can
+/// implement different strategies (e.g., truncation, intelligent word breaking,
+/// summarization).
+///
+/// # Examples
+///
+/// ```rust
+/// use corsett::{ShortenAlgorithm, ShortenResult, Score};
+///
+/// struct SimpleAlgorithm;
+///
+/// impl ShortenAlgorithm for SimpleAlgorithm {
+///     fn shorten_more_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
+///         let len = text.as_ref().chars().count();
+///         let target_len = (len as f32 * f32::from(score)) as usize;
+///         
+///         if target_len < len {
+///             Some(ShortenResult::new(target_len, score))
+///         } else {
+///             None
+///         }
+///     }
+///
+///     fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String {
+///         text.as_ref().chars().take(to_length).collect()
+///     }
+/// }
+/// ```
+pub trait ShortenAlgorithm {
+    /// Attempts to find a way to shorten the text while maintaining a score better than the threshold.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text to potentially shorten
+    /// * `score` - The minimum acceptable quality score
+    ///
+    /// # Returns
+    ///
+    /// * `Some(ShortenResult)` if shortening is possible with acceptable quality
+    /// * `None` if no acceptable shortening is available
+    fn shorten_more_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult>;
+
+    /// Performs the actual shortening to a specific length.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text to shorten
+    /// * `to_length` - The target length in Unicode characters
+    fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String;
 }
 
 impl<T> ShortenAny for T
