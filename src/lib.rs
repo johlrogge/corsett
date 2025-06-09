@@ -414,7 +414,7 @@ impl From<ScoreLevel> for Score {
 /// }
 ///
 /// let text = MyText("Hello, world!".to_string());
-/// let result = text.shorten_more_than(Score::BASIC);
+/// let result = text.next_shorten_worse_than(Score::BASIC);
 /// assert!(result.is_some());
 ///
 /// let shortened = text.do_shorten(5);
@@ -444,14 +444,14 @@ pub trait Shorten: AsRef<str> + Sized {
     /// # impl Shorten for MyText { type Algorithm = FreeText; }
     /// let text = MyText("This is a long sentence".to_string());
     ///
-    /// let result = text.shorten_more_than(Score::BASIC);
+    /// let result = text.next_shorten_worse_than(Score::BASIC);
     /// assert!(result.is_some());
     ///
     /// let result = result.unwrap();
     /// assert!(result.len() < 23); // Shorter than original
     /// assert!(result.score() < Score::BASIC); // Better than threshold
     /// ```
-    fn shorten_more_than(&self, score: Score) -> Option<ShortenResult> {
+    fn next_shorten_worse_than(&self, score: Score) -> Option<ShortenResult> {
         Self::Algorithm::shorten_more_than(self, score)
     }
 
@@ -533,7 +533,7 @@ pub trait Shorten: AsRef<str> + Sized {
 /// ];
 ///
 /// for text in texts {
-///     let result = text.shorten_more_than(Score::BASIC);
+///     let result = text.next_shorten_worse_than(Score::BASIC);
 ///     assert!(result.is_some());
 ///     
 ///     let shortened = text.do_shorten(5);
@@ -542,7 +542,7 @@ pub trait Shorten: AsRef<str> + Sized {
 /// ```
 pub trait ShortenAny {
     /// Attempts to shorten the text to achieve a quality score better than the given threshold.
-    fn shorten_more_than(&self, score: Score) -> Option<ShortenResult>;
+    fn next_shorten_worse_than(&self, score: Score) -> Option<ShortenResult>;
 
     /// Returns the result representing the unshortened (original) text.
     fn unshortened(&self) -> ShortenResult;
@@ -609,8 +609,8 @@ impl<T> ShortenAny for T
 where
     T: Shorten,
 {
-    fn shorten_more_than(&self, score: Score) -> Option<ShortenResult> {
-        Shorten::shorten_more_than(self, score)
+    fn next_shorten_worse_than(&self, score: Score) -> Option<ShortenResult> {
+        Shorten::next_shorten_worse_than(self, score)
     }
 
     fn unshortened(&self) -> ShortenResult {

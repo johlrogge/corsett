@@ -130,7 +130,7 @@ fn find_best_solution_for_beam<'a, const N: usize>(
         let best_highest_result = best_highest_results[column_index];
         columns[column_index].iter_mut().for_each(|cell| {
             if cell.0.length >= highest_result.length {
-                if let Some(rs) = cell.1.shorten_more_than(cell.0.score) {
+                if let Some(rs) = cell.1.next_shorten_worse_than(cell.0.score) {
                     cell.0.length = rs.length;
                     cell.0.score = rs.score;
                 }
