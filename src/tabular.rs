@@ -293,7 +293,10 @@ mod tests {
 
         struct ExpensiveFreeTextAlgorithm();
         impl ShortenAlgorithm for ExpensiveFreeTextAlgorithm {
-            fn shorten_more_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
+            fn next_shorten_worse_than<T: AsRef<str>>(
+                text: &T,
+                score: Score,
+            ) -> Option<ShortenResult> {
                 let char_count = text.as_ref().chars().count(); // Fixed: use chars().count() instead of len()
                 let score_f32: f32 = score.into(); // Use the proper conversion
                 let new_len = (score_f32 * (char_count as f32)).trunc() as usize - 1;

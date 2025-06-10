@@ -5,10 +5,7 @@ use super::ShortenAlgorithm;
 pub struct FreeText();
 
 impl ShortenAlgorithm for FreeText {
-    fn shorten_more_than<T: AsRef<str>>(
-        text: &T,
-        score: crate::Score,
-    ) -> Option<crate::ShortenResult> {
+    fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
         let text_ref = text.as_ref();
         let text_length = text_ref.chars().count();
         let scored_length = text_length as f32 * f32::from(score);
@@ -39,7 +36,7 @@ pub mod tests {
         #[test]
         fn cannot_shorten_empty_string() {
             let not_shortened =
-                FreeText::shorten_more_than(&STRING_TO_SHORTEN, ScoreLevel::Perfect.into());
+                FreeText::next_shorten_worse_than(&STRING_TO_SHORTEN, ScoreLevel::Perfect.into());
             assert_eq!(None, not_shortened);
         }
     }
@@ -52,13 +49,13 @@ pub mod tests {
         #[test]
         fn can_shorten_10_chars_below_minimal() {
             let shortened =
-                FreeText::shorten_more_than(&STRING_TO_SHORTEN, ScoreLevel::Minimal.into());
+                FreeText::next_shorten_worse_than(&STRING_TO_SHORTEN, ScoreLevel::Minimal.into());
             assert_eq!(Some(ShortenResult::new(1, Score::new(0.1))), shortened);
         }
         #[test]
         fn can_shorten_10_chars_below_basic() {
             let shortened =
-                FreeText::shorten_more_than(&STRING_TO_SHORTEN, ScoreLevel::Basic.into());
+                FreeText::next_shorten_worse_than(&STRING_TO_SHORTEN, ScoreLevel::Basic.into());
             assert_eq!(Some(ShortenResult::new(3, Score::new(0.3))), shortened);
             assert_eq!(
                 FreeText::do_shorten(&STRING_TO_SHORTEN, shortened.unwrap().len()),
@@ -76,7 +73,7 @@ pub mod tests {
             // Text has 13 characters (not 15 bytes)
 
             // Test shorten_more_than
-            let result = FreeText::shorten_more_than(&text, Score::new(0.5)).unwrap();
+            let result = FreeText::next_shorten_worse_than(&text, Score::new(0.5)).unwrap();
             assert_eq!(result.len(), 5); // floor(13 * 0.5) - 1 = 5
 
             // Test do_shorten - should not panic
@@ -99,7 +96,7 @@ pub mod tests {
         fn handles_chinese_characters() {
             let text = "你好世界 Hello";
 
-            let result = FreeText::shorten_more_than(&text, Score::new(0.5)).unwrap();
+            let result = FreeText::next_shorten_worse_than(&text, Score::new(0.5)).unwrap();
             let shortened = FreeText::do_shorten(&text, result.len());
             assert_eq!(shortened.chars().count(), result.len());
         }
@@ -170,7 +167,7 @@ pub mod tests {
             ];
 
             for (score, expected_len) in test_cases {
-                let result = FreeText::shorten_more_than(&text, score);
+                let result = FreeText::next_shorten_worse_than(&text, score);
                 match expected_len {
                     None => assert_eq!(result, None, "Expected None for score {}", score),
                     Some(len) => {
@@ -191,7 +188,7 @@ pub mod tests {
             // Empty string tests
             assert_eq!(FreeText::do_shorten(&"", 0), "");
             assert_eq!(FreeText::do_shorten(&"", 10), "");
-            assert_eq!(FreeText::shorten_more_than(&"", Score::PERFECT), None);
+            assert_eq!(FreeText::next_shorten_worse_than(&"", Score::PERFECT), None);
         }
 
         #[test]
@@ -207,7 +204,7 @@ pub mod tests {
                 for score_value in [0.2, 0.4, 0.6, 0.8] {
                     let score = Score::new(score_value);
 
-                    if let Some(result) = FreeText::shorten_more_than(&text, score) {
+                    if let Some(result) = FreeText::next_shorten_worse_than(&text, score) {
                         let shortened = FreeText::do_shorten(&text, result.len());
 
                         // Verify the shortened text has the expected character count

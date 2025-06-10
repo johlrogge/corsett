@@ -3,7 +3,9 @@ use std::marker::PhantomData;
 use crate::{Score, ShortenAlgorithm, ShortenResult};
 
 mod free_text;
+mod with_icon;
 pub use free_text::FreeText;
+pub use with_icon::WithIcon;
 
 pub struct MinLength<A: ShortenAlgorithm, const MIN: usize>(PhantomData<A>);
 
@@ -11,8 +13,8 @@ impl<A, const MIN: usize> ShortenAlgorithm for MinLength<A, MIN>
 where
     A: ShortenAlgorithm,
 {
-    fn shorten_more_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
-        match A::shorten_more_than(text, score) {
+    fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
+        match A::next_shorten_worse_than(text, score) {
             Some(result) if result.len() <= MIN => None,
             v => v,
         }
@@ -32,7 +34,7 @@ mod tests {
     type FreeMin5 = MinLength<FreeText, 5>;
     #[test]
     fn cannot_shorten_a_string_shorter_than_min() {
-        let result = FreeMin5::shorten_more_than(&"1234", ScoreLevel::Substantial.into());
+        let result = FreeMin5::next_shorten_worse_than(&"1234", ScoreLevel::Substantial.into());
         assert_eq!(None, result);
     }
 }

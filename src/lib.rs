@@ -470,7 +470,7 @@ pub trait Shorten: AsRef<str> + Sized {
     /// assert!(result.score() < Score::BASIC); // Better than threshold
     /// ```
     fn next_shorten_worse_than(&self, score: Score) -> Option<ShortenResult> {
-        Self::Algorithm::shorten_more_than(self, score)
+        Self::Algorithm::next_shorten_worse_than(self, score)
     }
 
     /// Returns the result representing the unshortened (original) text.
@@ -584,7 +584,7 @@ pub trait ShortenAny {
 /// struct SimpleAlgorithm;
 ///
 /// impl ShortenAlgorithm for SimpleAlgorithm {
-///     fn shorten_more_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
+///     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
 ///         let len = text.as_ref().chars().count();
 ///         let target_len = (len as f32 * f32::from(score)) as usize;
 ///         
@@ -612,8 +612,7 @@ pub trait ShortenAlgorithm {
     ///
     /// * `Some(ShortenResult)` if shortening is possible with acceptable quality
     /// * `None` if no acceptable shortening is available
-    fn shorten_more_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult>;
-
+    fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult>;
     /// Performs the actual shortening to a specific length.
     ///
     /// # Arguments
