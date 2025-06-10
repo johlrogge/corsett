@@ -295,7 +295,8 @@ mod tests {
         impl ShortenAlgorithm for ExpensiveFreeTextAlgorithm {
             fn shorten_more_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
                 let char_count = text.as_ref().chars().count(); // Fixed: use chars().count() instead of len()
-                let new_len = (score.0 * (char_count as f32)).trunc() as usize - 1;
+                let score_f32: f32 = score.into(); // Use the proper conversion
+                let new_len = (score_f32 * (char_count as f32)).trunc() as usize - 1;
                 if new_len > 0 && new_len < char_count {
                     Some(ShortenResult {
                         length: new_len,

@@ -55,46 +55,49 @@ impl ShortenResult {
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
-pub struct Score(f32);
+pub struct Score(u16);
 
 impl Score {
+    // Internal scaling constant: 10000 = 100.00%
+    const SCALE: u16 = 10000;
+
     /// Score representing complete information loss (0.0)
     ///
     /// This constant represents text that has been shortened to the point
     /// where all meaningful information has been lost.
-    pub const USELESS: Score = Score(0.0);
+    pub const USELESS: Score = Score(0);
 
     /// Score representing minimal information retention (0.2)
     ///
     /// This constant represents text that has been shortened significantly,
     /// retaining only a minimal amount of the original information.
-    pub const MINIMAL: Score = Score(0.2);
+    pub const MINIMAL: Score = Score(2000); // 20%
 
     /// Score representing basic information retention (0.4)
     ///
     /// This constant represents text that has been shortened but still retains
     /// enough information to convey the basic meaning or purpose.
-    pub const BASIC: Score = Score(0.4);
+    pub const BASIC: Score = Score(4000); // 40%
 
     /// Score representing informative content (0.6)
     ///
     /// This constant represents text that has been shortened while still
     /// retaining most of the important information from the original.
-    pub const INFORMATIVE: Score = Score(0.6);
+    pub const INFORMATIVE: Score = Score(6000); // 60%
 
     /// Score representing substantial information retention (0.8)
     ///
     /// This constant represents text that has been shortened only slightly,
     /// preserving almost all of the original information.
-    pub const SUBSTANTIAL: Score = Score(0.8);
+    pub const SUBSTANTIAL: Score = Score(8000); // 80%
 
     /// Score representing perfect information retention (1.0)
     ///
     /// This constant represents text that hasn't been shortened at all,
     /// containing all of the original information.
-    pub const PERFECT: Score = Score(1.0);
+    pub const PERFECT: Score = Score(Self::SCALE); // 100%
 
-    /// Creates a new Score with a value between 0.0 and 1.0.
+    /// Creates a new Score from a value between 0.0 and 1.0.
     /// Values outside this range will be clamped.
     /// NaN and infinite values are converted to USELESS and PERFECT respectively.
     ///
@@ -104,7 +107,7 @@ impl Score {
     /// use corsett::Score;
     ///
     /// // Regular values are clamped between 0.0 and 1.0
-    /// assert_eq!(Score::new(0.5), 0.5.into());
+    /// assert_eq!(Score::new(0.5), Score::from_f32(0.5));
     /// assert_eq!(Score::new(1.5), Score::PERFECT);  // Clamped to 1.0
     /// assert_eq!(Score::new(-0.5), Score::USELESS); // Clamped to 0.0
     ///
@@ -114,7 +117,12 @@ impl Score {
     /// assert_eq!(Score::new(f32::NEG_INFINITY), Score::USELESS);
     /// ```
     pub fn new(value: f32) -> Self {
-        // Handle special cases first for clarity
+        Self::from_f32(value)
+    }
+
+    /// Creates a Score from a floating point value (0.0 to 1.0)
+    pub fn from_f32(value: f32) -> Self {
+        // Handle special cases first
         if value.is_nan() {
             return Self::USELESS;
         }
@@ -127,7 +135,19 @@ impl Score {
             };
         }
 
-        Self(value.clamp(0.0, 1.0))
+        // Clamp to 0.0-1.0 range and scale to u16
+        let clamped = value.clamp(0.0, 1.0);
+        let scaled = (clamped * Self::SCALE as f32).round() as u16;
+        Self(scaled.min(Self::SCALE))
+    }
+
+    /// Creates a Score from a u16 value in basis points (0-10000)
+    pub const fn from_basis_points(value: u16) -> Self {
+        if value > Self::SCALE {
+            Self(Self::SCALE)
+        } else {
+            Self(value)
+        }
     }
 
     /// Returns true if this score is better than the other score.
@@ -146,17 +166,22 @@ impl Score {
     pub fn is_better_than(&self, other: &Self) -> bool {
         self.0 > other.0
     }
+
+    /// Get the raw u16 value (basis points)
+    pub const fn as_basis_points(&self) -> u16 {
+        self.0
+    }
 }
 
 impl From<Score> for f32 {
     fn from(score: Score) -> Self {
-        score.0
+        score.0 as f32 / Score::SCALE as f32
     }
 }
 
 impl From<f32> for Score {
     fn from(value: f32) -> Self {
-        Score::new(value)
+        Score::from_f32(value)
     }
 }
 
@@ -173,7 +198,7 @@ impl From<f32> for Score {
 /// ```
 impl From<Score> for f64 {
     fn from(score: Score) -> Self {
-        score.0 as f64
+        score.0 as f64 / Score::SCALE as f64
     }
 }
 
@@ -199,13 +224,14 @@ impl From<Score> for f64 {
 /// ```
 impl From<f64> for Score {
     fn from(value: f64) -> Self {
-        Score::new(value as f32)
+        Score::from_f32(value as f32)
     }
 }
 
 impl Display for Score {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
+        let value: f32 = (*self).into();
+        value.fmt(f)
     }
 }
 
@@ -244,11 +270,9 @@ impl Eq for Score {}
 /// scores.sort_by(|a, b| a.partial_cmp(b).unwrap());
 /// assert_eq!(scores, vec![Score::USELESS, Score::BASIC, Score::SUBSTANTIAL]);
 /// ```
-#[allow(clippy::non_canonical_partial_ord_impl)]
 impl PartialOrd for Score {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        // Since we've guaranteed no NaN values, this will never return None
-        self.0.partial_cmp(&other.0)
+        Some(self.cmp(other))
     }
 }
 
@@ -283,11 +307,10 @@ impl PartialOrd for Score {
 /// ```
 impl Ord for Score {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // Since we've guaranteed no NaN values through our constructor,
-        // we can safely unwrap the Option from partial_cmp
-        self.partial_cmp(other).unwrap()
+        self.0.cmp(&other.0)
     }
 }
+
 /// Represents discrete levels of a Score for easier categorization.
 ///
 /// This enum provides a way to work with Score values in a more
@@ -330,28 +353,23 @@ impl From<Score> for ScoreLevel {
     /// assert_eq!(ScoreLevel::Basic, level);
     ///
     /// // Values between defined levels map to the closest level
-    /// assert_eq!(ScoreLevel::Useless, Score::new(0.09).into());
-    /// assert_eq!(ScoreLevel::Minimal, Score::new(0.29).into());
-    /// assert_eq!(ScoreLevel::Basic, Score::new(0.59).into());
-    /// assert_eq!(ScoreLevel::Informative, Score::new(0.79).into());
-    /// assert_eq!(ScoreLevel::Substantial, Score::new(0.99).into());
-    /// assert_eq!(ScoreLevel::Perfect, Score::new(1.0).into());
+    /// assert_eq!(ScoreLevel::Useless, Score::from_f32(0.09).into());
+    /// assert_eq!(ScoreLevel::Minimal, Score::from_f32(0.29).into());
+    /// assert_eq!(ScoreLevel::Basic, Score::from_f32(0.59).into());
+    /// assert_eq!(ScoreLevel::Informative, Score::from_f32(0.79).into());
+    /// assert_eq!(ScoreLevel::Substantial, Score::from_f32(0.99).into());
+    /// assert_eq!(ScoreLevel::Perfect, Score::from_f32(1.0).into());
     /// ```
     fn from(score: Score) -> Self {
-        let score_value: f32 = score.into();
-        // Find the appropriate level based on the score value
-        if score_value < 0.1 {
-            Self::Useless
-        } else if score_value < 0.4 {
-            Self::Minimal
-        } else if score_value < 0.6 {
-            Self::Basic
-        } else if score_value < 0.8 {
-            Self::Informative
-        } else if score_value < 1.0 {
-            Self::Substantial
-        } else {
-            Self::Perfect
+        // Convert to percentage for easier comparison
+        let percentage = ((score.0 as u32 * 100) / Score::SCALE as u32) as u16;
+        match percentage {
+            0..=9 => Self::Useless,       // 0-9%
+            10..=39 => Self::Minimal,     // 10-39%
+            40..=59 => Self::Basic,       // 40-59%
+            60..=79 => Self::Informative, // 60-79%
+            80..=99 => Self::Substantial, // 80-99%
+            100.. => Self::Perfect,       // 100%
         }
     }
 }
