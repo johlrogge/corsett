@@ -2,8 +2,11 @@ use std::marker::PhantomData;
 
 use crate::{Score, ShortenAlgorithm, ShortenResult};
 
+mod ellipsis;
 mod free_text;
 mod with_icon;
+
+pub use ellipsis::{LeftEllipsis, RightEllipsis};
 pub use free_text::FreeText;
 pub use with_icon::WithIcon;
 
