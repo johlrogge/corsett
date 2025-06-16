@@ -2,7 +2,12 @@ use std::marker::PhantomData;
 
 use crate::{Score, ShortenAlgorithm, ShortenResult};
 
-/// A decorator that adds a right ellipsis (…) to shortened text when not perfect quality.
+/// a formatter that writes an ellipsis character
+pub trait EllipsisFormatter {
+    fn format(shortened_string: &str) -> String;
+}
+
+/// A decorator that adds an ellipsis (…) to shortened text when not perfect quality.
 ///
 /// The ellipsis is only added when:
 /// - The score is not perfect (< 1.0)
@@ -10,11 +15,50 @@ use crate::{Score, ShortenAlgorithm, ShortenResult};
 ///
 /// When adding an ellipsis, the underlying algorithm is asked to shorten to
 /// (target_length - 1) to make room for the ellipsis character.
-pub struct RightEllipsis<A: ShortenAlgorithm> {
-    _algorithm: PhantomData<A>,
+/// The EllipsisFormatter modifies the text of to insert or append the ellipsis.
+pub struct Ellipsis<A: ShortenAlgorithm, W: EllipsisFormatter>(PhantomData<A>, PhantomData<W>);
+
+/// A formatter that inserts the char E to the left of the text
+pub struct Left<const E: char>();
+
+/// A formatter that inserts the char E to the right of the text
+pub struct Right<const E: char>();
+
+impl<const E: char> EllipsisFormatter for Left<E> {
+    fn format(shortened_string: &str) -> String {
+        format!("{}{}", E, shortened_string)
+    }
 }
 
-impl<A: ShortenAlgorithm> ShortenAlgorithm for RightEllipsis<A> {
+impl<const E: char> EllipsisFormatter for Right<E> {
+    fn format(shortened_string: &str) -> String {
+        format!("{}{}", shortened_string, E)
+    }
+}
+
+/// An Ellipsis configured with ellipsis to the right
+///
+/// ```
+/// use corsett::shortener::{FreeText, RightEllipsis};
+/// use corsett::ShortenAlgorithm;
+///
+/// type RightEllipsisFree = RightEllipsis<'…', FreeText>;
+/// assert_eq!("to_the_ri…".to_string(), RightEllipsisFree::do_shorten(&"to_the_right", 10));
+/// ```
+pub type RightEllipsis<const E: char, A> = Ellipsis<A, Right<E>>;
+
+/// An Ellipsis configured with ellipsis to the left
+///
+/// ```
+/// use corsett::shortener::{FreeText, LeftEllipsis};
+/// use corsett::ShortenAlgorithm;
+///
+/// type LeftEllipsisFree = LeftEllipsis<'…', FreeText>;
+/// assert_eq!("…to_the_le".to_string(), LeftEllipsisFree::do_shorten(&"to_the_left", 10));
+/// ```
+pub type LeftEllipsis<const E: char, A> = Ellipsis<A, Left<E>>;
+
+impl<A: ShortenAlgorithm, W: EllipsisFormatter> ShortenAlgorithm for Ellipsis<A, W> {
     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
         // If the underlying algorithm can't shorten, we can't either
         A::next_shorten_worse_than(text, score).map(|result| {
@@ -34,7 +78,7 @@ impl<A: ShortenAlgorithm> ShortenAlgorithm for RightEllipsis<A> {
 
             // Only add ellipsis if we actually shortened something
             if shortened.chars().count() < text.as_ref().chars().count() {
-                format!("{}…", shortened)
+                W::format(&shortened)
             } else {
                 // We didn't actually shorten, so return as-is
                 shortened
@@ -43,56 +87,28 @@ impl<A: ShortenAlgorithm> ShortenAlgorithm for RightEllipsis<A> {
     }
 }
 
-/// A decorator that adds a left ellipsis (…) to shortened text when not perfect quality.
-///
-/// The ellipsis is only added when:
-/// - The score is not perfect (< 1.0)  
-/// - The resulting length would be > 1 character
-///
-/// When adding an ellipsis, the underlying algorithm is asked to shorten to
-/// (target_length - 1) to make room for the ellipsis character.
-pub struct LeftEllipsis<A: ShortenAlgorithm> {
-    _algorithm: PhantomData<A>,
-}
+#[cfg(test)]
+mod formatter_tests {
+    use crate::shortener::ellipsis::{EllipsisFormatter, Left, Right};
 
-impl<A: ShortenAlgorithm> ShortenAlgorithm for LeftEllipsis<A> {
-    fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
-        // If the underlying algorithm can't shorten, we can't either
-        A::next_shorten_worse_than(text, score).map(|result| {
-            // Just add +1 to the length for the ellipsis
-            // (The score stays the same since information content is unchanged)
-            ShortenResult::new(result.len() + 1, result.score())
-        })
+    #[test]
+    fn left_ellipsis() {
+        assert_eq!("…left".to_string(), Left::<'…'>::format("left"));
     }
-
-    fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String {
-        if to_length <= 1 {
-            // No room for ellipsis, just use underlying algorithm
-            A::do_shorten(text, to_length)
-        } else if text.as_ref().len() == to_length {
-            text.as_ref().to_string()
-        } else {
-            // Reserve 1 character for ellipsis, shorten the rest
-            let shortened = A::do_shorten(text, to_length - 1);
-
-            // Only add ellipsis if we actually shortened something
-            if shortened.chars().count() < text.as_ref().chars().count() {
-                format!("…{}", shortened)
-            } else {
-                // We didn't actually shorten, so return as-is
-                shortened
-            }
-        }
+    #[test]
+    fn right_ellipsis() {
+        assert_eq!("right…".to_string(), Right::<'…'>::format("right"));
     }
 }
+
 #[cfg(test)]
 mod ellipsis_tests {
     use super::*;
     use crate::shortener::FreeText;
 
     // Type aliases for easier testing
-    type RightEllipsisFree = RightEllipsis<FreeText>;
-    type LeftEllipsisFree = LeftEllipsis<FreeText>;
+    type RightEllipsisFree = RightEllipsis<'…', FreeText>;
+    type LeftEllipsisFree = LeftEllipsis<'…', FreeText>;
 
     mod right_ellipsis_tests {
         use super::*;
@@ -143,16 +159,6 @@ mod ellipsis_tests {
 
     mod left_ellipsis_tests {
         use super::*;
-
-        #[test]
-        fn perfect_score_no_ellipsis() {
-            let text = "Hello world";
-
-            // When do_shorten is called with full length, no ellipsis
-            let shortened = LeftEllipsisFree::do_shorten(&text, text.chars().count());
-            assert_eq!(shortened, "Hello world");
-            assert!(!shortened.contains("…"));
-        }
 
         #[test]
         fn adds_ellipsis_when_shortened() {
