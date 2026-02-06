@@ -69,20 +69,20 @@ impl<A: ShortenAlgorithm, W: EllipsisFormatter> ShortenAlgorithm for Ellipsis<A,
     }
 
     fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String {
+        let original_len = text.as_ref().chars().count();
+
+        // If target length >= original, no shortening needed
+        if to_length >= original_len {
+            return text.as_ref().to_string();
+        }
+
         if to_length <= 1 {
             // No room for ellipsis, just use underlying algorithm
             A::do_shorten(text, to_length)
         } else {
             // Reserve 1 character for ellipsis, shorten the rest
             let shortened = A::do_shorten(text, to_length - 1);
-
-            // Only add ellipsis if we actually shortened something
-            if shortened.chars().count() < text.as_ref().chars().count() {
-                W::format(&shortened)
-            } else {
-                // We didn't actually shorten, so return as-is
-                shortened
-            }
+            W::format(&shortened)
         }
     }
 }

@@ -3,6 +3,7 @@ mod tabular;
 
 use std::fmt::Display;
 
+pub use shortener::{PathColumn, PathSegment, PathShortener};
 pub use tabular::{ColumnSizingConfigBuilder, RemovalPolicy, Row, resize_columns};
 
 #[derive(Debug, Clone, Copy, PartialEq)]

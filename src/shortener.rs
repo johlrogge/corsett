@@ -4,10 +4,12 @@ use crate::{Score, ShortenAlgorithm, ShortenResult};
 
 mod ellipsis;
 mod free_text;
+mod path;
 mod with_icon;
 
 pub use ellipsis::{LeftEllipsis, RightEllipsis};
 pub use free_text::FreeText;
+pub use path::{PathColumn, PathSegment, PathShortener};
 pub use with_icon::WithIcon;
 
 pub struct MinLength<A: ShortenAlgorithm, const MIN: usize>(PhantomData<A>);

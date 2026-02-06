@@ -129,11 +129,11 @@ fn find_best_solution_for_beam<'a, const N: usize>(
         let mut columns = columns.to_vec();
         let best_highest_result = best_highest_results[column_index];
         columns[column_index].iter_mut().for_each(|cell| {
-            if cell.0.length >= highest_result.length {
-                if let Some(rs) = cell.1.next_shorten_worse_than(cell.0.score) {
-                    cell.0.length = rs.length;
-                    cell.0.score = rs.score;
-                }
+            if cell.0.length >= highest_result.length
+                && let Some(rs) = cell.1.next_shorten_worse_than(cell.0.score)
+            {
+                cell.0.length = rs.length;
+                cell.0.score = rs.score;
             }
         });
         let highest_result = columns[column_index]
@@ -197,7 +197,7 @@ pub fn resize_columns<const N: usize>(
     result
 }
 
-fn create_full_size_columns<const N: usize>(rows: &[impl Row<N>]) -> Columns {
+fn create_full_size_columns<const N: usize>(rows: &[impl Row<N>]) -> Columns<'_> {
     let mut columns: Columns = vec![];
 
     for column in 0..N {
