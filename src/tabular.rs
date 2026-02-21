@@ -99,17 +99,6 @@ fn shorten_columns<'a, const N: usize>(
         }
         result
     } else {
-        let total_gap_size = config.gap_size * (N - 1);
-        println!(
-            "longest width {longest_width} + total_gap_size {total_gap_size}, {:?}",
-            highest_results
-        );
-        let highest_score = highest_results
-            .iter()
-            .map(|c| c.score)
-            .max()
-            .unwrap_or(Score::USELESS);
-        println!("Highest score: {highest_score}");
         let beam = create_beam(N.min(3), &highest_results);
         find_best_solution_for_beam(&highest_results, beam, columns, remaining, config)
     }
