@@ -398,6 +398,62 @@ mod tests {
             }
 
             #[test]
+            fn shortens_columns_with_right_ellipsis_when_exceeding_width() {
+                // This reproduces the bug where RightEllipsis stalls because
+                // next_shorten_worse_than returns the same length as the original.
+                use crate::shortener::{FreeText, RightEllipsis};
+
+                struct EllipsisText(String);
+                impl AsRef<str> for EllipsisText {
+                    fn as_ref(&self) -> &str {
+                        &self.0
+                    }
+                }
+                impl Shorten for EllipsisText {
+                    type Algorithm = RightEllipsis<'…', FreeText>;
+                }
+
+                struct TwoEllipsis(EllipsisText, EllipsisText);
+                impl Row<2> for TwoEllipsis {
+                    fn get_cell(&self, index: usize) -> &dyn ShortenAny {
+                        match index {
+                            0 => &self.0,
+                            1 => &self.1,
+                            _ => panic!("out of bounds"),
+                        }
+                    }
+                }
+
+                let row = TwoEllipsis(
+                    EllipsisText("Carbon Based Lifeforms".to_owned()), // 22 chars
+                    EllipsisText("Silverhaze (DJ MARIA. Remix)".to_owned()), // 27 chars
+                );
+                // Total content = 22 + 28 = 50, plus gap = 51. Fit into 30 cols.
+                // Use enough depth to converge (need to remove ~21 chars in steps).
+                let resized = resize_columns(
+                    ColumnSizingConfigBuilder::new()
+                        .removal_policies([RemovalPolicy::Never, RemovalPolicy::Never])
+                        .terminal_width(30)
+                        .gap_size(1)
+                        .max_depth(50)
+                        .build(),
+                    &[row],
+                );
+
+                // Total rendered width must fit: col0 + gap + col1 <= 30
+                let total = resized[0][0].chars().count() + 1 + resized[0][1].chars().count();
+                assert!(
+                    total <= 30,
+                    "Total width {} exceeds 30. Col0='{}' ({}), Col1='{}' ({})",
+                    total,
+                    resized[0][0],
+                    resized[0][0].chars().count(),
+                    resized[0][1],
+                    resized[0][1].chars().count(),
+                );
+            }
+
+            #[test]
             fn shortens_expensive_half_as_much() {
                 let resized = resize_columns(
                     ColumnSizingConfigBuilder::new()

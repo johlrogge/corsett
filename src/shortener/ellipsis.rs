@@ -60,12 +60,21 @@ pub type LeftEllipsis<const E: char, A> = Ellipsis<A, Left<E>>;
 
 impl<A: ShortenAlgorithm, W: EllipsisFormatter> ShortenAlgorithm for Ellipsis<A, W> {
     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
-        // If the underlying algorithm can't shorten, we can't either
-        A::next_shorten_worse_than(text, score).map(|result| {
-            // Just add +1 to the length for the ellipsis
-            // (The score stays the same since information content is unchanged)
-            ShortenResult::new(result.len() + 1, result.score())
-        })
+        let original_len = text.as_ref().chars().count();
+        let mut current_score = score;
+        loop {
+            match A::next_shorten_worse_than(text, current_score) {
+                None => return None,
+                Some(result) => {
+                    let ellipsis_len = result.len() + 1;
+                    if ellipsis_len < original_len {
+                        return Some(ShortenResult::new(ellipsis_len, result.score()));
+                    }
+                    // The +1 for ellipsis negated the shortening — ask for deeper cut
+                    current_score = result.score();
+                }
+            }
+        }
     }
 
     fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String {
@@ -112,6 +121,49 @@ mod ellipsis_tests {
 
     mod right_ellipsis_tests {
         use super::*;
+
+        #[test]
+        fn next_shorten_worse_than_returns_shorter_length() {
+            // For an 11-char string, the first proposal from RightEllipsis should
+            // actually be shorter than 11 chars. Previously, FreeText proposed 10,
+            // Ellipsis added +1 = 11 (same as original), causing beam search to stall.
+            let text = "hello world"; // 11 chars
+            let result = RightEllipsisFree::next_shorten_worse_than(&text, Score::PERFECT);
+            assert!(result.is_some(), "Should be able to shorten 11-char text");
+            let result = result.unwrap();
+            assert!(
+                result.len() < text.chars().count(),
+                "Ellipsis result length {} should be less than original length {}",
+                result.len(),
+                text.chars().count()
+            );
+        }
+
+        #[test]
+        fn next_shorten_worse_than_never_returns_same_or_greater_length() {
+            // For various text lengths, the proposed shortening must always be
+            // strictly shorter than the original text.
+            let texts = vec![
+                "hi",                                 // 2 chars
+                "hello",                              // 5 chars
+                "hello world",                        // 11 chars
+                "a longer piece of text for testing", // 34 chars
+            ];
+            for text in texts {
+                let original_len = text.chars().count();
+                if let Some(result) =
+                    RightEllipsisFree::next_shorten_worse_than(&text, Score::PERFECT)
+                {
+                    assert!(
+                        result.len() < original_len,
+                        "For '{}' (len {}): proposed len {} is not shorter",
+                        text,
+                        original_len,
+                        result.len()
+                    );
+                }
+            }
+        }
 
         #[test]
         fn adds_ellipsis_when_shortened() {
