@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 needs: [1, 3, 4]
 ---
 
@@ -12,3 +12,5 @@ Plan it with the operator: crates.io (the name `corsett` is free today) or a pin
 Done when ctx can depend on a released corsett.
 
 The release files are in and 0.1.0 is prepared (feature/release-0.1.0), stopping before the tag.
+
+ctx, 2026-12-23 (message 838): ctx develop depends on corsett v0.1.0 by git tag and builds (686e992).

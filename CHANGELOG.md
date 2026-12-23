@@ -4,6 +4,33 @@ All notable changes to corsett are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and corsett
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-24
+
+### Added
+
+- `resize_columns` applies removal policies: a `BelowScore(s)` column is
+  removed, in every row, rather than shortened below `s`; a removed column
+  is `""` and takes no gap. A column that can't shrink further is kept.
+
+### Changed
+
+- Shortening never empties a column: a column that is not removed stays at
+  least one character wide. In 0.1.0 a `Never`
+  column could shrink to `""`.
+- `resize_columns` counts `gap_size` between visible columns; a column of
+  width 0 takes no gap.
+  The default `gap_size` is 1, so a caller who never sets it now gets one
+  column reserved between each two columns, and narrower cells than in
+  0.1.0.
+
+### Fixed
+
+- Column shortening now shortens the column that loses least first: each
+  step keeps the candidate with the highest score, then the widest row,
+  then the lowest column index, and tries every column, so columns that
+  can't shorten no longer stop the search early. Outputs can differ from
+  0.1.0.
+
 ## [0.1.0] - 2026-12-23
 
 The first release.
@@ -46,4 +73,5 @@ The first release.
   goes below one character per non-empty segment.
 - Fix: path columns shrank by only one character in `resize_columns`.
 
+[0.2.0]: https://github.com/johlrogge/corsett/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/johlrogge/corsett/releases/tag/v0.1.0
