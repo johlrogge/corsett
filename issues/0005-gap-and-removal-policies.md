@@ -1,5 +1,5 @@
 ---
-status: doing
+status: done
 ---
 
 # resize_columns applies gap size and removal policies

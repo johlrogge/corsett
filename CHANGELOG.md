@@ -6,8 +6,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `resize_columns` applies removal policies: a `BelowScore(s)` column is
+  removed, in every row, rather than shortened below `s`; a removed column
+  is `""` and takes no gap. A column that can't shrink further is kept.
+
 ### Changed
 
+- Shortening never empties a column: a column that is not removed keeps
+  at least one character of each non-empty cell. In 0.1.0 a `Never`
+  column could shrink to `""`.
 - `resize_columns` counts `gap_size` between visible columns; a column of
   width 0 takes no gap.
   The default `gap_size` is 1, so a caller who never sets it now gets one

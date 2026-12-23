@@ -20,9 +20,12 @@ corsett does two things:
 - **Fits rows into a terminal width.** `resize_columns` takes rows of
   shortenable cells and shortens the columns, the one that loses least
   first: each step shortens the column whose next shortening keeps the
-  highest score, until the row, with a gap between columns, fits the width. When
-  nothing fits, it returns the narrowest result it found, which may be
-  wider than the width.
+  highest score, until the row, with a gap between columns, fits the width.
+  A column with `RemovalPolicy::BelowScore(s)` is removed, in every row,
+  rather than shortened below `s`: a removed column is `""` and takes no
+  gap. A column that can't shrink further is kept, and shortening never
+  empties a column. When nothing fits, it returns the narrowest result it
+  found, which may be wider than the width.
 
 ## Examples
 
@@ -88,14 +91,10 @@ let config = ColumnSizingConfigBuilder::new()
 let [path, title] = &resize_columns(config, &rows)[0];
 assert_eq!((path.as_str(), title.as_str()), ("~/proj/cors", "Shortens text an…"));
 
-// resize_columns adds no gaps; the caller joins the columns.
+// resize_columns adds no gaps; the caller joins the columns with the gap
+// and skips a column that is empty in every row, as a removed column is.
 assert_eq!(format!("{path} {title}"), "~/proj/cors Shortens text an…");
 ```
-
-## Known limitations
-
-`ColumnSizingConfigBuilder` accepts removal policies, but `resize_columns`
-does not apply them yet: no column is removed.
 
 ## Using it
 
