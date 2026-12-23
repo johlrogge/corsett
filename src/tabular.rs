@@ -203,8 +203,8 @@ fn least_losing_step<'a, const N: usize>(
 /// is removed rather than another being shortened below the threshold.
 ///
 /// A shortening never leaves a column 0 wide: only removal empties a
-/// column, so a column that is never removed keeps a character of each
-/// non-empty cell. `None` when the column is removed already, or neither
+/// column, so a column that is never removed stays at least one
+/// character wide. `None` when the column is removed already, or neither
 /// shortens nor is removed.
 fn step<'a, const N: usize>(
     config: &ColumnSizingConfig<N>,
@@ -254,7 +254,7 @@ fn shorten_widest<'a>(cells: &[Cell<'a>]) -> Option<(Vec<Cell<'a>>, Score)> {
 /// rather than shortened below its threshold; a removed column is `""` in
 /// every row and takes no gap. A column that can't shrink further is
 /// kept. Shortening never empties a column: a column that is not removed
-/// keeps at least one character of each non-empty cell.
+/// stays at least one character wide.
 ///
 /// When no shortening fits, it returns the narrowest result it found,
 /// which may be wider than `terminal_width`.

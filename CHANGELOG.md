@@ -14,8 +14,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Shortening never empties a column: a column that is not removed keeps
-  at least one character of each non-empty cell. In 0.1.0 a `Never`
+- Shortening never empties a column: a column that is not removed stays at
+  least one character wide. In 0.1.0 a `Never`
   column could shrink to `""`.
 - `resize_columns` counts `gap_size` between visible columns; a column of
   width 0 takes no gap.
