@@ -6,8 +6,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `resize_columns` applies removal policies: a `BelowScore(s)` column is
+  removed, in every row, rather than shortened below `s`; a removed column
+  is `""` and takes no gap. A column that can't shrink further is kept.
+
 ### Changed
 
+- Shortening never empties a column: a column that is not removed stays at
+  least one character wide. In 0.1.0 a `Never`
+  column could shrink to `""`.
 - `resize_columns` counts `gap_size` between visible columns; a column of
   width 0 takes no gap.
   The default `gap_size` is 1, so a caller who never sets it now gets one
@@ -18,8 +27,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Column shortening now shortens the column that loses least first: each
   step keeps the candidate with the highest score, then the widest row,
-  then the lowest column index, and tries distinct columns. Outputs can
-  differ from 0.1.0.
+  then the lowest column index, and tries every column, so columns that
+  can't shorten no longer stop the search early. Outputs can differ from
+  0.1.0.
 
 ## [0.1.0] - 2026-12-23
 

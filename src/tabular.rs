@@ -5,8 +5,24 @@ use crate::{Score, ShortenAny, ShortenResult};
 pub enum RemovalPolicy {
     /// Column can never be removed
     Never,
-    /// Column can be removed if its score falls below threshold
+    /// Column is removed, in every row, rather than shortened below the
+    /// threshold
     BelowScore(Score),
+}
+
+impl RemovalPolicy {
+    /// The score of removing the column instead of taking its next
+    /// shortening, whose score is `offer`: the threshold when `offer`
+    /// scores below it, else `None`, which keeps the column. Without an
+    /// offer, when the column can't shrink further, it is kept.
+    pub(crate) fn removal_instead_of(&self, offer: Option<Score>) -> Option<Score> {
+        match self {
+            RemovalPolicy::Never => None,
+            RemovalPolicy::BelowScore(threshold) => {
+                offer.filter(|score| score < threshold).map(|_| *threshold)
+            }
+        }
+    }
 }
 
 pub trait Row<const L: usize> {
@@ -82,57 +98,96 @@ impl<const N: usize> Default for ColumnSizingConfigBuilder<N> {
     }
 }
 
-type Column<'a> = Vec<(ShortenResult, &'a dyn ShortenAny)>;
-type Columns<'a> = Vec<Column<'a>>;
+type Cell<'a> = (ShortenResult, &'a dyn ShortenAny);
+
+/// One column for all rows at once: shown, with each row's cell at its
+/// current shortening, or removed.
+#[derive(Clone)]
+enum Column<'a> {
+    Shown(Vec<Cell<'a>>),
+    Removed,
+}
+
+impl Column<'_> {
+    /// The width of the widest cell; a removed column, or one without
+    /// cells, is 0 wide.
+    fn width(&self) -> usize {
+        match self {
+            Column::Shown(cells) => widest(cells),
+            Column::Removed => 0,
+        }
+    }
+
+    /// The cell of `row`, shortened; a removed column renders `""`.
+    fn render(&self, row: usize) -> String {
+        match self {
+            Column::Shown(cells) => {
+                let (result, shortener) = cells[row];
+                shortener.do_shorten(result.length)
+            }
+            Column::Removed => String::new(),
+        }
+    }
+}
+
+fn widest(cells: &[Cell]) -> usize {
+    cells.iter().map(|cell| cell.0.length).max().unwrap_or(0)
+}
 
 fn shorten_columns<'a, const N: usize>(
     config: &ColumnSizingConfig<N>,
-    remaining: usize,
-    columns: &[Column<'a>],
-) -> Columns<'a> {
-    let widest: [ShortenResult; N] = std::array::from_fn(|index| widest_cell(&columns[index]));
-    if remaining == 0
-        || config.fitted_width(widest.iter().map(|cell| cell.length)) <= config.terminal_width
-    {
-        return columns.to_vec();
+    mut columns: Vec<Column<'a>>,
+) -> Vec<Column<'a>> {
+    for _ in 0..config.max_depth {
+        if config.fitted_width(columns.iter().map(Column::width)) <= config.terminal_width {
+            break;
+        }
+        match least_losing_step(config, &columns) {
+            Some(step) => columns[step.column] = step.next,
+            None => break,
+        }
     }
-    let beam = create_beam(N.min(3), &widest);
-    match least_losing_step(config, &widest, beam, columns) {
-        Some(step) => shorten_columns(config, remaining - 1, &step.columns),
-        None => columns.to_vec(),
-    }
+    columns
 }
 
-/// The widest cell of `column`; a column without cells is 0 wide.
-fn widest_cell(column: &Column) -> ShortenResult {
-    column
-        .iter()
-        .map(|cell| cell.0)
-        .max_by_key(|cell| cell.length)
-        .unwrap_or(ShortenResult::new(0, Score::USELESS))
-}
-
-/// One step of the search: one column whose widest cells have taken
-/// their next shortening.
+/// One step of the search: one column taking its next shortening, or
+/// being removed.
 struct Step<'a> {
     column: usize,
-    columns: Columns<'a>,
-    /// The lowest score among the cells the step shortened.
+    next: Column<'a>,
     score: Score,
+    /// The fitted width of the row after the step.
     fitted_width: usize,
 }
 
-/// The step, among the columns in `beam`, that loses least: the one with
-/// the highest score, then the widest fitted width, then the lowest column
-/// index. `None` when no column in the beam gets narrower.
+impl<'a> Step<'a> {
+    fn new<const N: usize>(
+        config: &ColumnSizingConfig<N>,
+        columns: &[Column<'a>],
+        column: usize,
+        next: Column<'a>,
+        score: Score,
+    ) -> Self {
+        let mut widths: Vec<usize> = columns.iter().map(Column::width).collect();
+        widths[column] = next.width();
+        Self {
+            column,
+            next,
+            score,
+            fitted_width: config.fitted_width(widths.into_iter()),
+        }
+    }
+}
+
+/// The step, among every column that has one, that loses least: the one
+/// with the highest score, then the widest fitted width, then the lowest
+/// column index. `None` when no column has a step.
 fn least_losing_step<'a, const N: usize>(
     config: &ColumnSizingConfig<N>,
-    widest: &[ShortenResult; N],
-    beam: Vec<usize>,
     columns: &[Column<'a>],
 ) -> Option<Step<'a>> {
-    beam.into_iter()
-        .filter_map(|column| step(config, widest[column].length, column, columns))
+    (0..N)
+        .filter_map(|column| step(config, columns, column))
         .max_by_key(|step| {
             (
                 step.score,
@@ -142,16 +197,40 @@ fn least_losing_step<'a, const N: usize>(
         })
 }
 
-/// Shortens the cells of `column` that are `width` wide to their next
-/// shortening. `None` when that leaves the column as wide as before.
+/// The step of `column`: removal when its policy refuses its next
+/// shortening, else that shortening. A removal scores the policy's
+/// threshold: removing gives the column up at that quality, so a column
+/// is removed rather than another being shortened below the threshold.
+///
+/// A shortening never leaves a column 0 wide: only removal empties a
+/// column, so a column that is never removed stays at least one
+/// character wide. `None` when the column is removed already, or neither
+/// shortens nor is removed.
 fn step<'a, const N: usize>(
     config: &ColumnSizingConfig<N>,
-    width: usize,
-    column: usize,
     columns: &[Column<'a>],
+    column: usize,
 ) -> Option<Step<'a>> {
-    let mut next = columns.to_vec();
-    let score = next[column]
+    let Column::Shown(cells) = &columns[column] else {
+        return None;
+    };
+    let shortening = shorten_widest(cells);
+    let offer = shortening.as_ref().map(|(_, score)| *score);
+    match config.column_removal_policies[column].removal_instead_of(offer) {
+        Some(score) => Some(Step::new(config, columns, column, Column::Removed, score)),
+        None => shortening
+            .filter(|(next, _)| widest(next) > 0)
+            .map(|(next, score)| Step::new(config, columns, column, Column::Shown(next), score)),
+    }
+}
+
+/// `cells` with the widest ones at their next shortening, and the lowest
+/// score among those shortened. `None` when that leaves them as wide as
+/// before.
+fn shorten_widest<'a>(cells: &[Cell<'a>]) -> Option<(Vec<Cell<'a>>, Score)> {
+    let width = widest(cells);
+    let mut next = cells.to_vec();
+    let score = next
         .iter_mut()
         .filter(|cell| cell.0.length >= width)
         .filter_map(|cell| {
@@ -160,22 +239,7 @@ fn step<'a, const N: usize>(
             Some(shortened.score)
         })
         .min()?;
-    (widest_cell(&next[column]).length < width).then(|| Step {
-        column,
-        fitted_width: config.fitted_width(next.iter().map(|cells| widest_cell(cells).length)),
-        columns: next,
-        score,
-    })
-}
-
-/// The columns to try shortening next: the `beam_width` distinct columns
-/// whose widest cells score highest, longer first on equal scores, then in
-/// column order.
-fn create_beam(beam_width: usize, widest: &[ShortenResult]) -> Vec<usize> {
-    let mut beam: Vec<usize> = (0..widest.len()).collect();
-    beam.sort_by_key(|index| std::cmp::Reverse((widest[*index].score, widest[*index].length)));
-    beam.truncate(beam_width);
-    beam
+    (widest(&next) < width).then_some((next, score))
 }
 
 /// Shortens the cells of `rows` until each row fits `terminal_width`.
@@ -186,48 +250,77 @@ fn create_beam(beam_width: usize, widest: &[ShortenResult]) -> Vec<usize> {
 /// join the columns of a row with `gap_size` characters and skip a column
 /// that is empty in every row.
 ///
+/// A column with [`RemovalPolicy::BelowScore`] is removed, in every row,
+/// rather than shortened below its threshold; a removed column is `""` in
+/// every row and takes no gap. A column that can't shrink further is
+/// kept. Shortening never empties a column: a column that is not removed
+/// stays at least one character wide.
+///
 /// When no shortening fits, it returns the narrowest result it found,
 /// which may be wider than `terminal_width`.
 pub fn resize_columns<const N: usize>(
     config: ColumnSizingConfig<N>,
     rows: &[impl Row<N>],
 ) -> Vec<[String; N]> {
-    let columns = create_full_size_columns(rows);
-    let shortened_columns: Columns = shorten_columns(&config, config.max_depth, &columns);
-    let mut result = vec![];
-    for row_index in 0..rows.len() {
-        let mut row = vec![];
-
-        for column_index in 0..N {
-            let column: &Vec<(ShortenResult, &dyn ShortenAny)> =
-                shortened_columns.get(column_index).unwrap();
-            let (ShortenResult { length, score: _ }, shortener) = column.get(row_index).unwrap();
-            row.push(shortener.do_shorten(*length));
-        }
-
-        result.push(row.try_into().unwrap())
-    }
-
-    result
+    let columns = shorten_columns(&config, create_full_size_columns(rows));
+    (0..rows.len())
+        .map(|row| std::array::from_fn(|column| columns[column].render(row)))
+        .collect()
 }
 
-fn create_full_size_columns<const N: usize>(rows: &[impl Row<N>]) -> Columns<'_> {
-    let mut columns: Columns = vec![];
-
-    for column in 0..N {
-        let mut unshortened_column: Vec<(ShortenResult, &dyn ShortenAny)> = Vec::with_capacity(N);
-        for row in rows {
-            let cell = row.get_cell(column).unshortened();
-            unshortened_column.push((cell, row.get_cell(column)));
-        }
-        columns.push(unshortened_column)
-    }
-    columns
+fn create_full_size_columns<const N: usize>(rows: &[impl Row<N>]) -> Vec<Column<'_>> {
+    (0..N)
+        .map(|column| {
+            Column::Shown(
+                rows.iter()
+                    .map(|row| (row.get_cell(column).unshortened(), row.get_cell(column)))
+                    .collect(),
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod removal_instead_of {
+        use super::*;
+
+        const THRESHOLD: RemovalPolicy = RemovalPolicy::BelowScore(Score::INFORMATIVE);
+
+        #[test]
+        fn never_keeps_a_column_whatever_its_offer() {
+            assert_eq!(
+                None,
+                RemovalPolicy::Never.removal_instead_of(Some(Score::USELESS))
+            );
+            assert_eq!(None, RemovalPolicy::Never.removal_instead_of(None));
+        }
+
+        #[test]
+        fn below_score_removes_at_the_threshold_when_the_offer_scores_below_it() {
+            assert_eq!(
+                Some(Score::INFORMATIVE),
+                THRESHOLD.removal_instead_of(Some(Score::BASIC))
+            );
+        }
+
+        #[test]
+        fn below_score_keeps_a_column_whose_offer_scores_the_threshold() {
+            assert_eq!(None, THRESHOLD.removal_instead_of(Some(Score::INFORMATIVE)));
+        }
+
+        #[test]
+        fn below_score_keeps_a_column_whose_offer_scores_above_the_threshold() {
+            assert_eq!(None, THRESHOLD.removal_instead_of(Some(Score::SUBSTANTIAL)));
+        }
+
+        #[test]
+        fn below_score_keeps_a_column_that_cannot_shrink_further() {
+            assert_eq!(None, THRESHOLD.removal_instead_of(None));
+        }
+    }
+
     mod fitted_width {
         use super::*;
 
@@ -276,105 +369,6 @@ mod tests {
         #[test]
         fn gap_zero_is_the_plain_sum() {
             assert_eq!(8, fitted(0, &[5, 3]));
-        }
-    }
-
-    mod create_beam {
-        use super::*;
-
-        #[test]
-        fn beam_from_equal_scores_returns_beam_width_in_order() {
-            let beam = create_beam(
-                3,
-                &[
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                ],
-            );
-            assert_eq!(vec![0, 1, 2], beam);
-        }
-
-        #[test]
-        fn tries_highest_score_first() {
-            let beam = create_beam(
-                3,
-                &[
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                ],
-            );
-            assert_eq!(vec![4, 5, 0], beam);
-        }
-
-        #[test]
-        fn tries_highest_score_first_works_from_middle() {
-            let beam = create_beam(
-                3,
-                &[
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                ],
-            );
-            assert_eq!(vec![2, 3, 0], beam);
-        }
-
-        #[test]
-        fn uses_length_as_tie_breaker() {
-            let beam = create_beam(
-                3,
-                &[
-                    ShortenResult::new(7, Score::SUBSTANTIAL),
-                    ShortenResult::new(7, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(9, Score::PERFECT),
-                    ShortenResult::new(10, Score::SUBSTANTIAL),
-                    ShortenResult::new(10, Score::SUBSTANTIAL),
-                ],
-            );
-            assert_eq!(vec![3, 2, 4], beam);
-        }
-
-        #[test]
-        fn holds_distinct_columns_when_scores_differ() {
-            let beam = create_beam(
-                2,
-                &[
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                ],
-            );
-            assert_eq!(vec![0, 1], beam);
-        }
-
-        #[test]
-        fn holds_distinct_columns_when_a_later_column_scores_higher() {
-            let beam = create_beam(
-                3,
-                &[
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                ],
-            );
-            assert_eq!(vec![1, 0, 2], beam);
-        }
-
-        #[test]
-        fn is_no_wider_than_the_columns() {
-            let beam = create_beam(3, &[ShortenResult::new(8, Score::PERFECT)]);
-            assert_eq!(vec![0], beam);
         }
     }
 
@@ -649,12 +643,20 @@ mod tests {
             #[test]
             fn a_huge_gap_never_fits_between_two_visible_columns() {
                 // A gap of usize::MAX never fits 80, so the row never fits
-                // while both columns are visible. The column that loses least
-                // is shortened, column 0 on ties, so they take turns from
-                // (5, 5) to (0, 1); then column 0 takes no gap and fits.
+                // while both columns are visible. Neither column may be
+                // removed, and shortening never empties a column, so both
+                // stop at one character and the narrowest result is returned.
                 assert_eq!(
-                    vec![[String::new(), "W".to_owned()]],
+                    vec![["H".to_owned(), "W".to_owned()]],
                     resize(usize::MAX, 80, &hello_world())
+                );
+            }
+
+            #[test]
+            fn columns_never_removed_keep_a_character_at_width_zero() {
+                assert_eq!(
+                    vec![["H".to_owned(), "W".to_owned()]],
+                    resize(1, 0, &hello_world())
                 );
             }
 
@@ -682,6 +684,123 @@ mod tests {
             fn no_rows_give_no_rows() {
                 let rows: [[String; 2]; 0] = [];
                 assert!(resize(1, 0, &rows).is_empty());
+            }
+        }
+
+        mod removal {
+            use super::*;
+
+            fn resize<const N: usize>(
+                policies: [RemovalPolicy; N],
+                terminal_width: usize,
+                rows: &[[String; N]],
+            ) -> Vec<[String; N]> {
+                resize_columns(
+                    ColumnSizingConfigBuilder::new()
+                        .removal_policies(policies)
+                        .gap_size(1)
+                        .terminal_width(terminal_width)
+                        .max_depth(50)
+                        .build(),
+                    rows,
+                )
+            }
+
+            fn row(cells: [&str; 2]) -> [String; 2] {
+                cells.map(str::to_owned)
+            }
+
+            #[test]
+            fn a_removed_column_frees_its_gap() {
+                // Every shortening of "world" scores below PERFECT, so it is
+                // removed at once; "hello" fits 5 only without the gap.
+                assert_eq!(
+                    vec![row(["hello", ""])],
+                    resize(
+                        [
+                            RemovalPolicy::Never,
+                            RemovalPolicy::BelowScore(Score::PERFECT)
+                        ],
+                        5,
+                        &[row(["hello", "world"])],
+                    )
+                );
+            }
+
+            #[test]
+            fn a_removed_column_is_empty_in_every_row() {
+                assert_eq!(
+                    vec![row(["hello", ""]), row(["hi", ""])],
+                    resize(
+                        [
+                            RemovalPolicy::Never,
+                            RemovalPolicy::BelowScore(Score::PERFECT)
+                        ],
+                        5,
+                        &[row(["hello", "world"]), row(["hi", "abc"])],
+                    )
+                );
+            }
+
+            #[test]
+            fn a_column_is_removed_rather_than_another_shortened_below_its_threshold() {
+                // "abcd" would drop to 3/4, below SUBSTANTIAL; removing "abc",
+                // whose next shortening is 2/3, scores SUBSTANTIAL.
+                assert_eq!(
+                    vec![row(["abcd", ""])],
+                    resize(
+                        [
+                            RemovalPolicy::Never,
+                            RemovalPolicy::BelowScore(Score::SUBSTANTIAL)
+                        ],
+                        4 + 1 + 3 - 1,
+                        &[row(["abcd", "abc"])],
+                    )
+                );
+            }
+
+            #[test]
+            fn another_column_is_shortened_rather_than_one_removed_above_its_threshold() {
+                // "abcdefghij" drops to 9/10, above SUBSTANTIAL, where
+                // removing "abc" scores.
+                assert_eq!(
+                    vec![row(["abcdefghi", "abc"])],
+                    resize(
+                        [
+                            RemovalPolicy::Never,
+                            RemovalPolicy::BelowScore(Score::SUBSTANTIAL)
+                        ],
+                        10 + 1 + 3 - 1,
+                        &[row(["abcdefghij", "abc"])],
+                    )
+                );
+            }
+
+            #[test]
+            fn a_column_is_shortened_down_to_its_threshold_before_removal() {
+                // "hello world" takes 10/11 and 8/11, both above INFORMATIVE;
+                // its next, 6/11, is below, so it is removed. "a" can't
+                // shorten without emptying.
+                let resized = resize(
+                    [
+                        RemovalPolicy::BelowScore(Score::INFORMATIVE),
+                        RemovalPolicy::Never,
+                    ],
+                    8 + 1 + 1,
+                    &[row(["hello world", "a"])],
+                );
+                assert_eq!(vec![row(["hello wo", "a"])], resized);
+                assert_eq!(
+                    vec![row(["", "a"])],
+                    resize(
+                        [
+                            RemovalPolicy::BelowScore(Score::INFORMATIVE),
+                            RemovalPolicy::Never,
+                        ],
+                        8 + 1 + 1 - 1,
+                        &[row(["hello world", "a"])],
+                    )
+                );
             }
         }
     }
@@ -727,6 +846,80 @@ mod tests {
             );
 
             assert_eq!(vec![["a/b/c/d".to_owned()]], resized);
+        }
+
+        fn resize_path(
+            policy: RemovalPolicy,
+            terminal_width: usize,
+            path: &str,
+        ) -> Vec<[String; 1]> {
+            resize_columns(
+                ColumnSizingConfigBuilder::new()
+                    .removal_policies([policy])
+                    .terminal_width(terminal_width)
+                    .max_depth(50)
+                    .build(),
+                &[PathRow(PathColumn::new(path))],
+            )
+        }
+
+        #[test]
+        fn a_removed_path_is_empty_not_its_minimum() {
+            // Offers run 14, 12, then 11, which scores below SUBSTANTIAL.
+            assert_eq!(
+                vec![[String::new()]],
+                resize_path(
+                    RemovalPolicy::BelowScore(Score::SUBSTANTIAL),
+                    3,
+                    "/aaaa/bbbb/cccc"
+                )
+            );
+        }
+
+        #[test]
+        fn a_path_that_cannot_shrink_further_is_kept() {
+            // "a/b/c" is its own minimum, so it has no next shortening to
+            // score below the threshold.
+            assert_eq!(
+                vec![["a/b/c".to_owned()]],
+                resize_path(RemovalPolicy::BelowScore(Score::PERFECT), 1, "a/b/c")
+            );
+        }
+
+        struct StuckPathsAndText([PathColumn; 3], String);
+        impl Row<4> for StuckPathsAndText {
+            fn get_cell(&self, index: usize) -> &dyn ShortenAny {
+                match index {
+                    3 => &self.1,
+                    path => &self.0[path],
+                }
+            }
+        }
+
+        #[test]
+        fn columns_that_cannot_shorten_do_not_stop_the_search() {
+            // The three paths are at their minimum and score PERFECT, as
+            // does "hello"; they come first, yet only "hello" can shorten.
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new()
+                    .terminal_width(5 * 4 + 3 - 1)
+                    .gap_size(1)
+                    .build(),
+                &[StuckPathsAndText(
+                    std::array::from_fn(|_| PathColumn::new("a/b/c")),
+                    "hello".to_owned(),
+                )],
+            );
+
+            assert_eq!(
+                vec![[
+                    "a/b/c".to_owned(),
+                    "a/b/c".to_owned(),
+                    "a/b/c".to_owned(),
+                    "hell".to_owned()
+                ]],
+                resized
+            );
         }
     }
 }
