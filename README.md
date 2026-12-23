@@ -19,7 +19,9 @@ corsett does two things:
     minimum.
 - **Fits rows into a terminal width.** `resize_columns` takes rows of
   shortenable cells and shortens the columns, the one that loses least
-  first, until the row, with a gap between columns, fits the width.
+  first, until the row, with a gap between columns, fits the width. When
+  nothing fits, it returns the narrowest result it found, which may be
+  wider than the width.
 
 ## Examples
 
@@ -89,7 +91,7 @@ assert_eq!((path.as_str(), title.as_str()), ("~/p/c", "Shortens text and fits…
 assert_eq!(format!("{path} {title}"), "~/p/c Shortens text and fits…");
 ```
 
-## Known limitations in 0.1.0
+## Known limitations
 
 `ColumnSizingConfigBuilder` accepts removal policies, but `resize_columns`
 does not apply them yet: no column is removed.

@@ -69,10 +69,10 @@ impl<const N: usize> ColumnSizingConfig<N> {
     pub(crate) fn fitted_width(&self, widths: impl Iterator<Item = usize>) -> usize {
         let (sum, visible) = widths
             .filter(|width| *width > 0)
-            .fold((0, 0usize), |(sum, visible), width| {
-                (sum + width, visible + 1)
+            .fold((0usize, 0usize), |(sum, visible), width| {
+                (sum.saturating_add(width), visible + 1)
             });
-        sum + self.gap_size * visible.saturating_sub(1)
+        sum.saturating_add(self.gap_size.saturating_mul(visible.saturating_sub(1)))
     }
 }
 
@@ -260,6 +260,16 @@ mod tests {
         #[test]
         fn a_column_of_width_zero_takes_no_gap() {
             assert_eq!(5 + 2 + 3, fitted(2, &[5, 0, 3]));
+        }
+
+        #[test]
+        fn a_huge_gap_saturates_instead_of_overflowing() {
+            assert_eq!(usize::MAX, fitted(usize::MAX, &[1, 1]));
+        }
+
+        #[test]
+        fn huge_widths_saturate_instead_of_overflowing() {
+            assert_eq!(usize::MAX, fitted(1, &[usize::MAX, usize::MAX]));
         }
 
         #[test]
@@ -561,12 +571,6 @@ mod tests {
                 )
             }
 
-            fn rendered_width<const N: usize>(gap_size: usize, row: &[String; N]) -> usize {
-                let visible = row.iter().filter(|cell| !cell.is_empty());
-                let widths: usize = visible.clone().map(|cell| cell.chars().count()).sum();
-                widths + gap_size * visible.count().saturating_sub(1)
-            }
-
             #[test]
             fn one_gap_fits_unshortened_at_eleven() {
                 assert_eq!(hello_world().to_vec(), resize(1, 11, &hello_world()));
@@ -574,9 +578,12 @@ mod tests {
 
             #[test]
             fn one_gap_shortens_at_ten() {
-                let resized = resize(1, 10, &hello_world());
-                assert_ne!(hello_world().to_vec(), resized);
-                assert!(rendered_width(1, &resized[0]) <= 10, "{resized:?}");
+                // Both cells offer 4 next; the beam keeps the candidate that
+                // shortened column 1 (issue #6), and 5 + 1 + 4 fits 10.
+                assert_eq!(
+                    vec![["Hello".to_owned(), "Worl".to_owned()]],
+                    resize(1, 10, &hello_world())
+                );
             }
 
             #[test]
@@ -586,9 +593,23 @@ mod tests {
 
             #[test]
             fn three_wide_gap_shortens_at_twelve() {
-                let resized = resize(3, 12, &hello_world());
-                assert_ne!(hello_world().to_vec(), resized);
-                assert!(rendered_width(3, &resized[0]) <= 12, "{resized:?}");
+                // As at gap 1: column 1 drops to 4, and 5 + 3 + 4 fits 12.
+                assert_eq!(
+                    vec![["Hello".to_owned(), "Worl".to_owned()]],
+                    resize(3, 12, &hello_world())
+                );
+            }
+
+            #[test]
+            fn a_huge_gap_never_fits_between_two_visible_columns() {
+                // A gap of usize::MAX never fits 80, so the row never fits
+                // while both columns are visible. The columns shrink in turn
+                // (create_beam picks [0, 1] on equal scores, [0, 0] otherwise)
+                // from (5, 5) to (1, 0); then column 1 takes no gap and fits.
+                assert_eq!(
+                    vec![["H".to_owned(), String::new()]],
+                    resize(usize::MAX, 80, &hello_world())
+                );
             }
 
             #[test]

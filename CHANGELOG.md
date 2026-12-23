@@ -10,6 +10,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `resize_columns` counts `gap_size` between visible columns; a column of
   width 0 takes no gap.
+  The default `gap_size` is 1, so a caller who never sets it now gets one
+  column reserved between each two columns, and narrower cells than in
+  0.1.0.
 
 ## [0.1.0] - 2026-12-23
 
