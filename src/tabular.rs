@@ -502,8 +502,9 @@ mod tests {
 
         #[test]
         fn shrinks_a_path_to_its_minimum_when_only_that_fits() {
-            // FreeText's lengths for 15 chars skip from 8 to 6; the minimum,
-            // 7, must still be offered.
+            // Only the 7-char minimum fits; the rendered result is that
+            // minimum. That the minimum is offered, though FreeText's lengths
+            // for 15 chars skip from 8 to 6, is shown in shortener/path.rs.
             let resized = resize_columns(
                 ColumnSizingConfigBuilder::new()
                     .removal_policies([RemovalPolicy::Never])

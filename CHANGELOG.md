@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to corsett are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and corsett
+follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - unreleased
+
+The first release.
+
+### What 0.1.0 offers
+
+- `Shorten`, `ShortenAny` and `ShortenAlgorithm`: a value names the
+  algorithm that shortens it; each offer is a `ShortenResult`, a length and
+  a `Score` of how much of the original it keeps.
+- `Score` and `ScoreLevel`: scores in basis points, with named levels from
+  `USELESS` to `PERFECT`.
+- Shortening algorithms in `corsett::shortener`: `FreeText`,
+  `RightEllipsis` and `LeftEllipsis`, `WithIcon`, `MinLength`, and
+  `PathShortener` for `PathColumn`.
+- `resize_columns`, with `Row`, `ColumnSizingConfigBuilder`,
+  `ColumnSizingConfig` and `RemovalPolicy`: fits rows into a terminal
+  width by shortening columns.
+
+### Known limitations
+
+- `resize_columns` does not yet apply removal policies or the gap size
+  from `ColumnSizingConfig`.
+
+### API settled before the first release
+
+- Export `ColumnSizingConfig` from the crate root.
+- Add `Score::from_fraction_floor(part, whole)`: rounds down to a basis
+  point. Remove `Score::new`; use `Score::from_f32` or `From<f32>`.
+- `next_shorten_worse_than` returns a strictly worse score, or `None`;
+  `FreeText` keeps that at any text length.
+- Remove `PathSegment`, `PathColumn::from_path`, `PathColumn::render`,
+  `PathColumn::total_len`.
+- Add `PathColumn::new(path)` (keeps the path as given) and
+  `PathColumn::with_home(path, home)` (writes home as `~`); the library
+  never reads the environment. ctx's migration:
+  `PathColumn::from_path(p)` →
+  `PathColumn::with_home(p, &std::env::var("HOME").unwrap_or_default())`.
+- `PathColumn::as_ref` returns the path instead of panicking;
+  `PathShortener` balances segment lengths, keeps a leading `/`, and never
+  goes below one character per non-empty segment.
+- Fix: path columns shrank by only one character in `resize_columns`.
+
+[0.1.0]: https://github.com/johlrogge/corsett/releases/tag/v0.1.0
