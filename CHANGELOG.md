@@ -18,8 +18,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Column shortening now shortens the column that loses least first: each
   step keeps the candidate with the highest score, then the widest row,
-  then the lowest column index, and tries distinct columns. Outputs can
-  differ from 0.1.0.
+  then the lowest column index, and tries every column, so columns that
+  can't shorten no longer stop the search early. Outputs can differ from
+  0.1.0.
 
 ## [0.1.0] - 2026-12-23
 

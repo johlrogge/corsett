@@ -96,8 +96,7 @@ fn shorten_columns<'a, const N: usize>(
     {
         return columns.to_vec();
     }
-    let beam = create_beam(N.min(3), &widest);
-    match least_losing_step(config, &widest, beam, columns) {
+    match least_losing_step(config, &widest, columns) {
         Some(step) => shorten_columns(config, remaining - 1, &step.columns),
         None => columns.to_vec(),
     }
@@ -122,16 +121,15 @@ struct Step<'a> {
     fitted_width: usize,
 }
 
-/// The step, among the columns in `beam`, that loses least: the one with
-/// the highest score, then the widest fitted width, then the lowest column
-/// index. `None` when no column in the beam gets narrower.
+/// The step, among every column that has one, that loses least: the one
+/// with the highest score, then the widest fitted width, then the lowest
+/// column index. `None` when no column gets narrower.
 fn least_losing_step<'a, const N: usize>(
     config: &ColumnSizingConfig<N>,
     widest: &[ShortenResult; N],
-    beam: Vec<usize>,
     columns: &[Column<'a>],
 ) -> Option<Step<'a>> {
-    beam.into_iter()
+    (0..N)
         .filter_map(|column| step(config, widest[column].length, column, columns))
         .max_by_key(|step| {
             (
@@ -166,16 +164,6 @@ fn step<'a, const N: usize>(
         columns: next,
         score,
     })
-}
-
-/// The columns to try shortening next: the `beam_width` distinct columns
-/// whose widest cells score highest, longer first on equal scores, then in
-/// column order.
-fn create_beam(beam_width: usize, widest: &[ShortenResult]) -> Vec<usize> {
-    let mut beam: Vec<usize> = (0..widest.len()).collect();
-    beam.sort_by_key(|index| std::cmp::Reverse((widest[*index].score, widest[*index].length)));
-    beam.truncate(beam_width);
-    beam
 }
 
 /// Shortens the cells of `rows` until each row fits `terminal_width`.
@@ -276,105 +264,6 @@ mod tests {
         #[test]
         fn gap_zero_is_the_plain_sum() {
             assert_eq!(8, fitted(0, &[5, 3]));
-        }
-    }
-
-    mod create_beam {
-        use super::*;
-
-        #[test]
-        fn beam_from_equal_scores_returns_beam_width_in_order() {
-            let beam = create_beam(
-                3,
-                &[
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                ],
-            );
-            assert_eq!(vec![0, 1, 2], beam);
-        }
-
-        #[test]
-        fn tries_highest_score_first() {
-            let beam = create_beam(
-                3,
-                &[
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                ],
-            );
-            assert_eq!(vec![4, 5, 0], beam);
-        }
-
-        #[test]
-        fn tries_highest_score_first_works_from_middle() {
-            let beam = create_beam(
-                3,
-                &[
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                ],
-            );
-            assert_eq!(vec![2, 3, 0], beam);
-        }
-
-        #[test]
-        fn uses_length_as_tie_breaker() {
-            let beam = create_beam(
-                3,
-                &[
-                    ShortenResult::new(7, Score::SUBSTANTIAL),
-                    ShortenResult::new(7, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(9, Score::PERFECT),
-                    ShortenResult::new(10, Score::SUBSTANTIAL),
-                    ShortenResult::new(10, Score::SUBSTANTIAL),
-                ],
-            );
-            assert_eq!(vec![3, 2, 4], beam);
-        }
-
-        #[test]
-        fn holds_distinct_columns_when_scores_differ() {
-            let beam = create_beam(
-                2,
-                &[
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                ],
-            );
-            assert_eq!(vec![0, 1], beam);
-        }
-
-        #[test]
-        fn holds_distinct_columns_when_a_later_column_scores_higher() {
-            let beam = create_beam(
-                3,
-                &[
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                    ShortenResult::new(8, Score::PERFECT),
-                    ShortenResult::new(8, Score::SUBSTANTIAL),
-                ],
-            );
-            assert_eq!(vec![1, 0, 2], beam);
-        }
-
-        #[test]
-        fn is_no_wider_than_the_columns() {
-            let beam = create_beam(3, &[ShortenResult::new(8, Score::PERFECT)]);
-            assert_eq!(vec![0], beam);
         }
     }
 
@@ -727,6 +616,42 @@ mod tests {
             );
 
             assert_eq!(vec![["a/b/c/d".to_owned()]], resized);
+        }
+
+        struct StuckPathsAndText([PathColumn; 3], String);
+        impl Row<4> for StuckPathsAndText {
+            fn get_cell(&self, index: usize) -> &dyn ShortenAny {
+                match index {
+                    3 => &self.1,
+                    path => &self.0[path],
+                }
+            }
+        }
+
+        #[test]
+        fn columns_that_cannot_shorten_do_not_stop_the_search() {
+            // The three paths are at their minimum and score PERFECT, as
+            // does "hello"; they come first, yet only "hello" can shorten.
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new()
+                    .terminal_width(5 * 4 + 3 - 1)
+                    .gap_size(1)
+                    .build(),
+                &[StuckPathsAndText(
+                    std::array::from_fn(|_| PathColumn::new("a/b/c")),
+                    "hello".to_owned(),
+                )],
+            );
+
+            assert_eq!(
+                vec![[
+                    "a/b/c".to_owned(),
+                    "a/b/c".to_owned(),
+                    "a/b/c".to_owned(),
+                    "hell".to_owned()
+                ]],
+                resized
+            );
         }
     }
 }
