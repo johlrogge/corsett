@@ -9,7 +9,7 @@ mod with_icon;
 
 pub use ellipsis::{LeftEllipsis, RightEllipsis};
 pub use free_text::FreeText;
-pub use path::{PathColumn, PathSegment, PathShortener};
+pub use path::{PathColumn, PathShortener};
 pub use with_icon::WithIcon;
 
 pub struct MinLength<A: ShortenAlgorithm, const MIN: usize>(PhantomData<A>);

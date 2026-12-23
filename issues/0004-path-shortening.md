@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 ---
 
 # Path columns shorten by balancing segments, without panics
