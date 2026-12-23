@@ -1,64 +1,24 @@
-{ pkgs, lib, config, inputs, ... }:
-
+{ pkgs, inputs, ... }:
 {
-  # Development packages
-  packages = with pkgs; [
-    git
-    helix
-    just
-    bacon
-    socat              # For Claude Code sandboxing
-    claude-code        # The actual package!
-    
-    # Rust build dependencies
-    clang
-    llvmPackages.libclang
-    
-    # Audio development
-    pkg-config
-    alsa-lib
-    pipewire
-    
-    # Network tools
-    nmap
-  ];
+  # corsett: shortening and fitting text into columns, for terminal tools. See src/lib.rs.
 
-  # Rust language support
   languages.rust = {
     enable = true;
-    channel = "stable";
+    toolchainFile = ./rust-toolchain.toml;
   };
 
-  # Environment variables for bindgen
-  env.LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
+  packages = with pkgs; [
+    just # the recipes in the justfile
+    git
+    gitflow
+    inputs.claude-code-nix.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
 
-  # Git hooks
-  git-hooks.hooks = {
-    rustfmt.enable = true;
-  };
+  # Formats Rust code before each commit.
+  git-hooks.hooks.rustfmt.enable = true;
 
-  # Shell hook
-  enterShell = ''
-    echo "🎵 MDMA Development Environment"
-    echo "Rust: $(rustc --version)"
-    echo "Helix: $(hx --version | head -1)"
-    echo "Clang: $(clang --version | head -1)"
-    echo "Claude: $(claude --version)"
-    echo ""
-    echo "📦 Available commands:"
-    echo "  claude               - Start Claude Code"
-    echo "  just --list          - Show available tasks"
-    echo "  bacon                - Watch mode for Rust"
-    echo "  hx                   - Helix editor"
-  '';
-
-  # Tests
-  enterTest = ''
-    echo "Running tests"
-    git --version | grep --color=auto "${pkgs.git.version}"
-    rustc --version
-    hx --version
-    clang --version
-    claude --version
+  # Ludwig as it was last built in its own repo, until it is a package of its own.
+  scripts.ludwig.exec = ''
+    exec "$HOME/projects/ludwig/target/debug/ludwig" "$@"
   '';
 }
