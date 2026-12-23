@@ -62,6 +62,20 @@ impl<const N: usize> ColumnSizingConfigBuilder<N> {
     }
 }
 
+impl<const N: usize> ColumnSizingConfig<N> {
+    /// The width of a row whose columns have `widths`: their sum plus one
+    /// gap between each two visible columns. A column is visible when its
+    /// width is above 0, so a column of width 0 takes no gap.
+    pub(crate) fn fitted_width(&self, widths: impl Iterator<Item = usize>) -> usize {
+        let (sum, visible) = widths
+            .filter(|width| *width > 0)
+            .fold((0usize, 0usize), |(sum, visible), width| {
+                (sum.saturating_add(width), visible + 1)
+            });
+        sum.saturating_add(self.gap_size.saturating_mul(visible.saturating_sub(1)))
+    }
+}
+
 impl<const N: usize> Default for ColumnSizingConfigBuilder<N> {
     fn default() -> Self {
         Self::new()
@@ -91,7 +105,7 @@ fn shorten_columns<'a, const N: usize>(
             .unwrap_or_else(|| highest_results[c_index])
     }
 
-    let longest_width = highest_results.iter().map(|c| c.length).sum::<usize>();
+    let longest_width = config.fitted_width(highest_results.iter().map(|c| c.length));
     if longest_width <= config.terminal_width {
         let mut result = vec![];
         for column in columns {
@@ -163,6 +177,16 @@ fn create_beam(beam_width: usize, highest_results: &[ShortenResult]) -> Vec<usiz
         })
 }
 
+/// Shortens the cells of `rows` until each row fits `terminal_width`.
+///
+/// The fitted width counts `gap_size` between each two visible columns,
+/// where a column is visible when its widest cell is above 0. The result
+/// only reserves room for the gaps; it adds no gaps or padding. Callers
+/// join the columns of a row with `gap_size` characters and skip a column
+/// that is empty in every row.
+///
+/// When no shortening fits, it returns the narrowest result it found,
+/// which may be wider than `terminal_width`.
 pub fn resize_columns<const N: usize>(
     config: ColumnSizingConfig<N>,
     rows: &[impl Row<N>],
@@ -203,6 +227,57 @@ fn create_full_size_columns<const N: usize>(rows: &[impl Row<N>]) -> Columns<'_>
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod fitted_width {
+        use super::*;
+
+        fn fitted(gap_size: usize, widths: &[usize]) -> usize {
+            ColumnSizingConfigBuilder::<0>::new()
+                .gap_size(gap_size)
+                .build()
+                .fitted_width(widths.iter().copied())
+        }
+
+        #[test]
+        fn no_columns_are_zero_wide() {
+            assert_eq!(0, fitted(2, &[]));
+        }
+
+        #[test]
+        fn columns_of_width_zero_are_zero_wide() {
+            assert_eq!(0, fitted(2, &[0, 0, 0]));
+        }
+
+        #[test]
+        fn one_visible_column_takes_no_gap() {
+            assert_eq!(5, fitted(2, &[0, 5, 0]));
+        }
+
+        #[test]
+        fn a_gap_goes_between_each_two_visible_columns() {
+            assert_eq!(5 + 2 + 3 + 2 + 4, fitted(2, &[5, 3, 4]));
+        }
+
+        #[test]
+        fn a_column_of_width_zero_takes_no_gap() {
+            assert_eq!(5 + 2 + 3, fitted(2, &[5, 0, 3]));
+        }
+
+        #[test]
+        fn a_huge_gap_saturates_instead_of_overflowing() {
+            assert_eq!(usize::MAX, fitted(usize::MAX, &[1, 1]));
+        }
+
+        #[test]
+        fn huge_widths_saturate_instead_of_overflowing() {
+            assert_eq!(usize::MAX, fitted(1, &[usize::MAX, usize::MAX]));
+        }
+
+        #[test]
+        fn gap_zero_is_the_plain_sum() {
+            assert_eq!(8, fitted(0, &[5, 3]));
+        }
+    }
+
     mod create_beam {
         use super::*;
 
@@ -389,7 +464,7 @@ mod tests {
                             RemovalPolicy::BelowScore(Score::BASIC), // Changed from LOW
                             RemovalPolicy::BelowScore(Score::BASIC), // Changed from LOW
                         ])
-                        .terminal_width(6)
+                        .terminal_width(3 + 1 + 3)
                         .gap_size(1)
                         .build(),
                     &[["hello".to_owned(), "world".to_owned()]],
@@ -430,18 +505,19 @@ mod tests {
                 );
                 // Total content = 22 + 28 = 50, plus gap = 51. Fit into 30 cols.
                 // Use enough depth to converge (need to remove ~21 chars in steps).
+                let gap = 1;
                 let resized = resize_columns(
                     ColumnSizingConfigBuilder::new()
                         .removal_policies([RemovalPolicy::Never, RemovalPolicy::Never])
                         .terminal_width(30)
-                        .gap_size(1)
+                        .gap_size(gap)
                         .max_depth(50)
                         .build(),
                     &[row],
                 );
 
                 // Total rendered width must fit: col0 + gap + col1 <= 30
-                let total = resized[0][0].chars().count() + 1 + resized[0][1].chars().count();
+                let total = resized[0][0].chars().count() + gap + resized[0][1].chars().count();
                 assert!(
                     total <= 30,
                     "Total width {} exceeds 30. Col0='{}' ({}), Col1='{}' ({})",
@@ -461,7 +537,7 @@ mod tests {
                             RemovalPolicy::BelowScore(Score::BASIC), // Changed from LOW
                             RemovalPolicy::BelowScore(Score::BASIC), // Changed from LOW
                         ])
-                        .terminal_width(6)
+                        .terminal_width(2 + 1 + 4)
                         .gap_size(1)
                         .build(),
                     &[NormalAndDouble(
@@ -470,6 +546,96 @@ mod tests {
                     )],
                 );
                 assert_eq!(vec![["he".to_owned(), "worl".to_owned()]], resized);
+            }
+        }
+
+        mod gap {
+            use super::*;
+
+            fn hello_world() -> [[String; 2]; 1] {
+                [["Hello".to_owned(), "World".to_owned()]]
+            }
+
+            fn resize<const N: usize>(
+                gap_size: usize,
+                terminal_width: usize,
+                rows: &[[String; N]],
+            ) -> Vec<[String; N]> {
+                resize_columns(
+                    ColumnSizingConfigBuilder::new()
+                        .gap_size(gap_size)
+                        .terminal_width(terminal_width)
+                        .max_depth(50)
+                        .build(),
+                    rows,
+                )
+            }
+
+            #[test]
+            fn one_gap_fits_unshortened_at_eleven() {
+                assert_eq!(hello_world().to_vec(), resize(1, 11, &hello_world()));
+            }
+
+            #[test]
+            fn one_gap_shortens_at_ten() {
+                // Both cells offer 4 next; the beam keeps the candidate that
+                // shortened column 1 (issue #6), and 5 + 1 + 4 fits 10.
+                assert_eq!(
+                    vec![["Hello".to_owned(), "Worl".to_owned()]],
+                    resize(1, 10, &hello_world())
+                );
+            }
+
+            #[test]
+            fn three_wide_gap_fits_unshortened_at_thirteen() {
+                assert_eq!(hello_world().to_vec(), resize(3, 13, &hello_world()));
+            }
+
+            #[test]
+            fn three_wide_gap_shortens_at_twelve() {
+                // As at gap 1: column 1 drops to 4, and 5 + 3 + 4 fits 12.
+                assert_eq!(
+                    vec![["Hello".to_owned(), "Worl".to_owned()]],
+                    resize(3, 12, &hello_world())
+                );
+            }
+
+            #[test]
+            fn a_huge_gap_never_fits_between_two_visible_columns() {
+                // A gap of usize::MAX never fits 80, so the row never fits
+                // while both columns are visible. The columns shrink in turn
+                // (create_beam picks [0, 1] on equal scores, [0, 0] otherwise)
+                // from (5, 5) to (1, 0); then column 1 takes no gap and fits.
+                assert_eq!(
+                    vec![["H".to_owned(), String::new()]],
+                    resize(usize::MAX, 80, &hello_world())
+                );
+            }
+
+            #[test]
+            fn no_gap_fits_unshortened_at_ten() {
+                assert_eq!(hello_world().to_vec(), resize(0, 10, &hello_world()));
+            }
+
+            #[test]
+            fn a_column_empty_in_every_row_takes_no_gap() {
+                let rows = [
+                    ["Hello".to_owned(), String::new(), "World".to_owned()],
+                    ["Hi".to_owned(), String::new(), "All".to_owned()],
+                ];
+                assert_eq!(rows.to_vec(), resize(1, 11, &rows));
+            }
+
+            #[test]
+            fn no_columns_give_empty_rows() {
+                let rows: [[String; 0]; 2] = [[], []];
+                assert_eq!(rows.to_vec(), resize(1, 0, &rows));
+            }
+
+            #[test]
+            fn no_rows_give_no_rows() {
+                let rows: [[String; 2]; 0] = [];
+                assert!(resize(1, 0, &rows).is_empty());
             }
         }
     }
