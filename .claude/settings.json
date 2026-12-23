@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(just:*)",
+      "Bash(ludwig:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git branch:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git rev-list:*)",
+      "Bash(git ls-files:*)",
+      "Bash(git worktree list:*)",
+      "Bash(git flow feature list:*)"
+    ],
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(git -C * push:*)"
+    ]
+  }
+}

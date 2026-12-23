@@ -1,0 +1,120 @@
+# corsett
+
+Shortens text and fits rows into terminal columns.
+
+corsett does two things:
+
+- **Shortens one value.** Each shortening algorithm offers ever shorter
+  lengths, each scored by how much of the original it keeps:
+  - `FreeText` cuts text off at the end.
+  - `RightEllipsis` and `LeftEllipsis` wrap another algorithm and mark the
+    cut with a character such as `…`.
+  - `PathShortener` shortens a path by balancing its segment lengths, keeps
+    a leading `/`, and never goes below one character per non-empty segment.
+    `PathColumn::with_home` writes the home directory as `~`; corsett never
+    reads the environment, so the caller passes the home directory in.
+  - `WithIcon` wraps another algorithm and shows a single icon once the
+    score drops to a threshold.
+  - `MinLength` wraps another algorithm and offers only lengths above a
+    minimum.
+- **Fits rows into a terminal width.** `resize_columns` takes rows of
+  shortenable cells and shortens the columns, the one that loses least
+  first, until the row fits the width.
+
+## Examples
+
+One value on its own:
+
+```rust
+use corsett::{PathColumn, Shorten};
+
+let path = PathColumn::with_home("/home/u/projects/corsett", "/home/u");
+assert_eq!(path.as_ref(), "~/projects/corsett");
+assert_eq!(path.do_shorten(12), "~/proje/cors");
+```
+
+Rows fitted into 30 columns:
+
+```rust
+use corsett::shortener::{FreeText, RightEllipsis};
+use corsett::{
+    ColumnSizingConfigBuilder, PathColumn, RemovalPolicy, Row, Shorten, ShortenAny,
+    resize_columns,
+};
+
+// A value is shortened by the algorithm its type names.
+struct Title(String);
+
+impl AsRef<str> for Title {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Shorten for Title {
+    type Algorithm = RightEllipsis<'…', FreeText>;
+}
+
+// A row has one cell per column.
+struct Repo {
+    path: PathColumn,
+    title: Title,
+}
+
+impl Row<2> for Repo {
+    fn get_cell(&self, index: usize) -> &dyn ShortenAny {
+        match index {
+            0 => &self.path,
+            _ => &self.title,
+        }
+    }
+}
+
+let rows = [Repo {
+    path: PathColumn::with_home("/home/u/projects/corsett", "/home/u"),
+    title: Title("Shortens text and fits rows".to_owned()),
+}];
+
+let config = ColumnSizingConfigBuilder::new()
+    .terminal_width(30)
+    .removal_policies([RemovalPolicy::Never, RemovalPolicy::Never])
+    .max_depth(50)
+    .build();
+
+let [path, title] = &resize_columns(config, &rows)[0];
+assert_eq!((path.as_str(), title.as_str()), ("~/p/c", "Shortens text and fits r…"));
+```
+
+## Known limitations in 0.1.0
+
+`ColumnSizingConfigBuilder` accepts removal policies and a gap size, but
+`resize_columns` does not apply them yet: no column is removed, and the
+width it fits is the sum of the cells, without gaps.
+
+## Using it
+
+corsett is released as git tags on GitHub:
+
+```toml
+[dependencies]
+corsett = { git = "https://github.com/johlrogge/corsett", tag = "v0.1.0" }
+```
+
+What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
+  <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or
+  <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+### Contribution
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
+dual licensed as above, without any additional terms or conditions.
