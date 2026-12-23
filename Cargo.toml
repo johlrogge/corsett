@@ -2,5 +2,20 @@
 name = "corsett"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.99.0"
+description = "Shortens text and fits rows into terminal columns"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/johlrogge/corsett"
+readme = "README.md"
+keywords = ["truncate", "ellipsis", "path", "columns", "terminal"]
+categories = ["command-line-interface", "text-processing"]
+include = [
+    "/src/",
+    "/Cargo.toml",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+]
 
 [dependencies]

@@ -10,3 +10,5 @@ Joakim, 2026-12-23 (ctx's question 636): ctx should depend on corsett as a crate
 Plan it with the operator: crates.io (the name `corsett` is free today) or a pinned git tag on github.com/johlrogge/corsett; which license; a README and a CHANGELOG; RELEASING.md with the steps (agents never push or publish). Then prepare 0.1.0 and stop before the tag.
 
 Done when ctx can depend on a released corsett.
+
+The release files are in and 0.1.0 is prepared (feature/release-0.1.0), stopping before the tag.

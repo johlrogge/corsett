@@ -15,6 +15,10 @@ lint:
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
 
+# Checks before a release: check, test, lint, and the packaged files
+release-check: check test lint
+    cargo package --list --allow-dirty
+
 # Format the code
 fmt:
     cargo fmt

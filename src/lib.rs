@@ -17,6 +17,11 @@
 pub mod shortener;
 mod tabular;
 
+/// Runs the README's examples as doctests, so they keep compiling.
+#[doc = include_str!("../README.md")]
+#[cfg(doctest)]
+pub struct ReadmeDoctests;
+
 use std::fmt::Display;
 
 pub use shortener::{PathColumn, PathShortener};
