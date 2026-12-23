@@ -63,17 +63,13 @@ impl<A: ShortenAlgorithm, W: EllipsisFormatter> ShortenAlgorithm for Ellipsis<A,
         let original_len = text.as_ref().chars().count();
         let mut current_score = score;
         loop {
-            match A::next_shorten_worse_than(text, current_score) {
-                None => return None,
-                Some(result) => {
-                    let ellipsis_len = result.len() + 1;
-                    if ellipsis_len < original_len {
-                        return Some(ShortenResult::new(ellipsis_len, result.score()));
-                    }
-                    // The +1 for ellipsis negated the shortening — ask for deeper cut
-                    current_score = result.score();
-                }
+            let result = A::next_shorten_worse_than(text, current_score)?;
+            let ellipsis_len = result.len() + 1;
+            if ellipsis_len < original_len {
+                return Some(ShortenResult::new(ellipsis_len, result.score()));
             }
+            // The +1 for ellipsis negated the shortening — ask for deeper cut
+            current_score = result.score();
         }
     }
 
