@@ -19,7 +19,8 @@ corsett does two things:
     minimum.
 - **Fits rows into a terminal width.** `resize_columns` takes rows of
   shortenable cells and shortens the columns, the one that loses least
-  first, until the row, with a gap between columns, fits the width. When
+  first: each step shortens the column whose next shortening keeps the
+  highest score, until the row, with a gap between columns, fits the width. When
   nothing fits, it returns the narrowest result it found, which may be
   wider than the width.
 
@@ -85,10 +86,10 @@ let config = ColumnSizingConfigBuilder::new()
     .build();
 
 let [path, title] = &resize_columns(config, &rows)[0];
-assert_eq!((path.as_str(), title.as_str()), ("~/p/c", "Shortens text and fits…"));
+assert_eq!((path.as_str(), title.as_str()), ("~/proj/cors", "Shortens text an…"));
 
 // resize_columns adds no gaps; the caller joins the columns.
-assert_eq!(format!("{path} {title}"), "~/p/c Shortens text and fits…");
+assert_eq!(format!("{path} {title}"), "~/proj/cors Shortens text an…");
 ```
 
 ## Known limitations

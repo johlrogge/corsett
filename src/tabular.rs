@@ -90,91 +90,92 @@ fn shorten_columns<'a, const N: usize>(
     remaining: usize,
     columns: &[Column<'a>],
 ) -> Columns<'a> {
-    if remaining == 0 {
+    let widest: [ShortenResult; N] = std::array::from_fn(|index| widest_cell(&columns[index]));
+    if remaining == 0
+        || config.fitted_width(widest.iter().map(|cell| cell.length)) <= config.terminal_width
+    {
         return columns.to_vec();
     }
-    let mut highest_results = [ShortenResult {
-        length: 0,
-        score: Score::USELESS,
-    }; N];
-    for c_index in 0..N {
-        highest_results[c_index] = columns[c_index]
-            .iter()
-            .map(|c| c.0)
-            .max_by_key(|ShortenResult { length, score: _ }| *length)
-            .unwrap_or_else(|| highest_results[c_index])
-    }
-
-    let longest_width = config.fitted_width(highest_results.iter().map(|c| c.length));
-    if longest_width <= config.terminal_width {
-        let mut result = vec![];
-        for column in columns {
-            result.push(column.to_vec())
-        }
-        result
-    } else {
-        let beam = create_beam(N.min(3), &highest_results);
-        find_best_solution_for_beam(&highest_results, beam, columns, remaining, config)
+    let beam = create_beam(N.min(3), &widest);
+    match least_losing_step(config, &widest, beam, columns) {
+        Some(step) => shorten_columns(config, remaining - 1, &step.columns),
+        None => columns.to_vec(),
     }
 }
 
-fn find_best_solution_for_beam<'a, const N: usize>(
-    highest_results: &[ShortenResult; N],
+/// The widest cell of `column`; a column without cells is 0 wide.
+fn widest_cell(column: &Column) -> ShortenResult {
+    column
+        .iter()
+        .map(|cell| cell.0)
+        .max_by_key(|cell| cell.length)
+        .unwrap_or(ShortenResult::new(0, Score::USELESS))
+}
+
+/// One step of the search: one column whose widest cells have taken
+/// their next shortening.
+struct Step<'a> {
+    column: usize,
+    columns: Columns<'a>,
+    /// The lowest score among the cells the step shortened.
+    score: Score,
+    fitted_width: usize,
+}
+
+/// The step, among the columns in `beam`, that loses least: the one with
+/// the highest score, then the widest fitted width, then the lowest column
+/// index. `None` when no column in the beam gets narrower.
+fn least_losing_step<'a, const N: usize>(
+    config: &ColumnSizingConfig<N>,
+    widest: &[ShortenResult; N],
     beam: Vec<usize>,
     columns: &[Column<'a>],
-    remaining: usize,
-    config: &ColumnSizingConfig<N>,
-) -> Columns<'a> {
-    let mut best_highest_results = *highest_results;
-    let mut best_solution = columns.to_vec();
-    for column_index in beam {
-        let highest_result = highest_results[column_index];
-        let mut columns = columns.to_vec();
-        let best_highest_result = best_highest_results[column_index];
-        columns[column_index].iter_mut().for_each(|cell| {
-            if cell.0.length >= highest_result.length
-                && let Some(rs) = cell.1.next_shorten_worse_than(cell.0.score)
-            {
-                cell.0.length = rs.length;
-                cell.0.score = rs.score;
-            }
-        });
-        let highest_result = columns[column_index]
-            .iter()
-            .max_by_key(|(ShortenResult { length, score: _ }, _)| length)
-            .unwrap();
-        if highest_result.0.length < best_highest_result.length {
-            best_highest_results[column_index] = highest_result.0;
-            best_solution = columns;
-        }
-    }
-    if best_highest_results == *highest_results {
-        // no better solution was found
-        return best_solution;
-    }
-    shorten_columns(config, remaining - 1, &best_solution)
+) -> Option<Step<'a>> {
+    beam.into_iter()
+        .filter_map(|column| step(config, widest[column].length, column, columns))
+        .max_by_key(|step| {
+            (
+                step.score,
+                step.fitted_width,
+                std::cmp::Reverse(step.column),
+            )
+        })
 }
 
-/// crate a beam of beam_width indexes to explore
-fn create_beam(beam_width: usize, highest_results: &[ShortenResult]) -> Vec<usize> {
-    let seed: Vec<usize> = (0..beam_width).collect();
-    highest_results
-        .iter()
-        .enumerate()
-        .fold(seed, |acc, (index, r)| {
-            let mut res = acc.clone();
-            for i in 0..beam_width {
-                let result_on_position = highest_results[acc[i]];
-                if r.score > result_on_position.score
-                    || (r.score == result_on_position.score && r.length > result_on_position.length)
-                {
-                    res.copy_within(i..beam_width - 1, i + 1);
-                    res[i] = index;
-                    return res;
-                }
-            }
-            res
+/// Shortens the cells of `column` that are `width` wide to their next
+/// shortening. `None` when that leaves the column as wide as before.
+fn step<'a, const N: usize>(
+    config: &ColumnSizingConfig<N>,
+    width: usize,
+    column: usize,
+    columns: &[Column<'a>],
+) -> Option<Step<'a>> {
+    let mut next = columns.to_vec();
+    let score = next[column]
+        .iter_mut()
+        .filter(|cell| cell.0.length >= width)
+        .filter_map(|cell| {
+            let shortened = cell.1.next_shorten_worse_than(cell.0.score)?;
+            cell.0 = shortened;
+            Some(shortened.score)
         })
+        .min()?;
+    (widest_cell(&next[column]).length < width).then(|| Step {
+        column,
+        fitted_width: config.fitted_width(next.iter().map(|cells| widest_cell(cells).length)),
+        columns: next,
+        score,
+    })
+}
+
+/// The columns to try shortening next: the `beam_width` distinct columns
+/// whose widest cells score highest, longer first on equal scores, then in
+/// column order.
+fn create_beam(beam_width: usize, widest: &[ShortenResult]) -> Vec<usize> {
+    let mut beam: Vec<usize> = (0..widest.len()).collect();
+    beam.sort_by_key(|index| std::cmp::Reverse((widest[*index].score, widest[*index].length)));
+    beam.truncate(beam_width);
+    beam
 }
 
 /// Shortens the cells of `rows` until each row fits `terminal_width`.
@@ -343,6 +344,37 @@ mod tests {
                 ],
             );
             assert_eq!(vec![3, 2, 4], beam);
+        }
+
+        #[test]
+        fn holds_distinct_columns_when_scores_differ() {
+            let beam = create_beam(
+                2,
+                &[
+                    ShortenResult::new(8, Score::PERFECT),
+                    ShortenResult::new(8, Score::SUBSTANTIAL),
+                ],
+            );
+            assert_eq!(vec![0, 1], beam);
+        }
+
+        #[test]
+        fn holds_distinct_columns_when_a_later_column_scores_higher() {
+            let beam = create_beam(
+                3,
+                &[
+                    ShortenResult::new(8, Score::SUBSTANTIAL),
+                    ShortenResult::new(8, Score::PERFECT),
+                    ShortenResult::new(8, Score::SUBSTANTIAL),
+                ],
+            );
+            assert_eq!(vec![1, 0, 2], beam);
+        }
+
+        #[test]
+        fn is_no_wider_than_the_columns() {
+            let beam = create_beam(3, &[ShortenResult::new(8, Score::PERFECT)]);
+            assert_eq!(vec![0], beam);
         }
     }
 
@@ -530,6 +562,20 @@ mod tests {
             }
 
             #[test]
+            fn shortens_the_column_that_loses_least_first() {
+                // One character off "abc" keeps 2/3 of it; one off
+                // "abcdefghij" keeps 9/10, so the long column is shortened.
+                let resized = resize_columns(
+                    ColumnSizingConfigBuilder::new()
+                        .terminal_width(3 + 1 + 9)
+                        .gap_size(1)
+                        .build(),
+                    &[["abc".to_owned(), "abcdefghij".to_owned()]],
+                );
+                assert_eq!(vec![["abc".to_owned(), "abcdefghi".to_owned()]], resized);
+            }
+
+            #[test]
             fn shortens_expensive_half_as_much() {
                 let resized = resize_columns(
                     ColumnSizingConfigBuilder::new()
@@ -578,10 +624,10 @@ mod tests {
 
             #[test]
             fn one_gap_shortens_at_ten() {
-                // Both cells offer 4 next; the beam keeps the candidate that
-                // shortened column 1 (issue #6), and 5 + 1 + 4 fits 10.
+                // Both cells offer 4 at the same score and fitted width, so
+                // the lower column index is shortened, and 4 + 1 + 5 fits 10.
                 assert_eq!(
-                    vec![["Hello".to_owned(), "Worl".to_owned()]],
+                    vec![["Hell".to_owned(), "World".to_owned()]],
                     resize(1, 10, &hello_world())
                 );
             }
@@ -593,9 +639,9 @@ mod tests {
 
             #[test]
             fn three_wide_gap_shortens_at_twelve() {
-                // As at gap 1: column 1 drops to 4, and 5 + 3 + 4 fits 12.
+                // As at gap 1: column 0 drops to 4, and 4 + 3 + 5 fits 12.
                 assert_eq!(
-                    vec![["Hello".to_owned(), "Worl".to_owned()]],
+                    vec![["Hell".to_owned(), "World".to_owned()]],
                     resize(3, 12, &hello_world())
                 );
             }
@@ -603,11 +649,11 @@ mod tests {
             #[test]
             fn a_huge_gap_never_fits_between_two_visible_columns() {
                 // A gap of usize::MAX never fits 80, so the row never fits
-                // while both columns are visible. The columns shrink in turn
-                // (create_beam picks [0, 1] on equal scores, [0, 0] otherwise)
-                // from (5, 5) to (1, 0); then column 1 takes no gap and fits.
+                // while both columns are visible. The column that loses least
+                // is shortened, column 0 on ties, so they take turns from
+                // (5, 5) to (0, 1); then column 0 takes no gap and fits.
                 assert_eq!(
-                    vec![["H".to_owned(), String::new()]],
+                    vec![[String::new(), "W".to_owned()]],
                     resize(usize::MAX, 80, &hello_world())
                 );
             }
