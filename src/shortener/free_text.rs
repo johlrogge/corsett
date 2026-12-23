@@ -50,17 +50,49 @@ pub mod tests {
         fn can_shorten_10_chars_below_minimal() {
             let shortened =
                 FreeText::next_shorten_worse_than(&STRING_TO_SHORTEN, ScoreLevel::Minimal.into());
-            assert_eq!(Some(ShortenResult::new(1, Score::new(0.1))), shortened);
+            assert_eq!(Some(ShortenResult::new(1, Score::from_f32(0.1))), shortened);
         }
         #[test]
         fn can_shorten_10_chars_below_basic() {
             let shortened =
                 FreeText::next_shorten_worse_than(&STRING_TO_SHORTEN, ScoreLevel::Basic.into());
-            assert_eq!(Some(ShortenResult::new(3, Score::new(0.3))), shortened);
+            assert_eq!(Some(ShortenResult::new(3, Score::from_f32(0.3))), shortened);
             assert_eq!(
                 FreeText::do_shorten(&STRING_TO_SHORTEN, shortened.unwrap().len()),
                 "012".to_string()
             );
+        }
+    }
+
+    mod contract {
+        use super::*;
+
+        #[test]
+        fn returned_result_scores_strictly_below_threshold_and_is_shorter() {
+            let texts = ["a", "ab", "0123456789", "Hello 👋 World", "混合 text 测试"];
+            for text in texts {
+                let input_len = text.chars().count();
+                for basis_points in (0..=10_000).step_by(50) {
+                    let score = Score::from_basis_points(basis_points);
+                    if let Some(result) = FreeText::next_shorten_worse_than(&text, score) {
+                        assert!(
+                            result.score() < score,
+                            "score {} not below {} for {:?}",
+                            result.score(),
+                            score,
+                            text
+                        );
+                        assert!(
+                            result.len() < input_len,
+                            "length {} not below {} for {:?} at {}",
+                            result.len(),
+                            input_len,
+                            text,
+                            score
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -73,7 +105,7 @@ pub mod tests {
             // Text has 13 characters (not 15 bytes)
 
             // Test shorten_more_than
-            let result = FreeText::next_shorten_worse_than(&text, Score::new(0.5)).unwrap();
+            let result = FreeText::next_shorten_worse_than(&text, Score::from_f32(0.5)).unwrap();
             assert_eq!(result.len(), 5); // floor(13 * 0.5) - 1 = 5
 
             // Test do_shorten - should not panic
@@ -96,7 +128,7 @@ pub mod tests {
         fn handles_chinese_characters() {
             let text = "你好世界 Hello";
 
-            let result = FreeText::next_shorten_worse_than(&text, Score::new(0.5)).unwrap();
+            let result = FreeText::next_shorten_worse_than(&text, Score::from_f32(0.5)).unwrap();
             let shortened = FreeText::do_shorten(&text, result.len());
             assert_eq!(shortened.chars().count(), result.len());
         }
@@ -159,11 +191,11 @@ pub mod tests {
 
             // Test various scores
             let test_cases = vec![
-                (Score::new(0.9), Some(10)), // floor(13 * 0.9) - 1 = 10
-                (Score::new(0.5), Some(5)),  // floor(13 * 0.5) - 1 = 5
-                (Score::new(0.3), Some(2)),  // floor(13 * 0.3) - 1 = 2
-                (Score::new(0.1), Some(0)),  // floor(13 * 0.1) - 1 = 0 (returns Some(0))
-                (Score::new(0.07), None),    // floor(13 * 0.07) - 1 = -1 (returns None)
+                (Score::from_f32(0.9), Some(10)), // floor(13 * 0.9) - 1 = 10
+                (Score::from_f32(0.5), Some(5)),  // floor(13 * 0.5) - 1 = 5
+                (Score::from_f32(0.3), Some(2)),  // floor(13 * 0.3) - 1 = 2
+                (Score::from_f32(0.1), Some(0)),  // floor(13 * 0.1) - 1 = 0 (returns Some(0))
+                (Score::from_f32(0.07), None),    // floor(13 * 0.07) - 1 = -1 (returns None)
             ];
 
             for (score, expected_len) in test_cases {
@@ -202,7 +234,7 @@ pub mod tests {
 
             for text in test_strings {
                 for score_value in [0.2, 0.4, 0.6, 0.8] {
-                    let score = Score::new(score_value);
+                    let score = Score::from_f32(score_value);
 
                     if let Some(result) = FreeText::next_shorten_worse_than(&text, score) {
                         let shortened = FreeText::do_shorten(&text, result.len());
