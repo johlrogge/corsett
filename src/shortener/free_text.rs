@@ -6,18 +6,16 @@ pub struct FreeText();
 
 impl ShortenAlgorithm for FreeText {
     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
-        let text_ref = text.as_ref();
-        let text_length = text_ref.chars().count();
-        let scored_length = text_length as f32 * f32::from(score);
-        let scored_length = (scored_length as isize) - 1;
-
-        let new_score: Score = (scored_length as f32 / text_length as f32).into();
-
-        if scored_length >= 0 {
-            Some(ShortenResult::new(scored_length as usize, new_score))
-        } else {
-            None
-        }
+        let text_length = text.as_ref().chars().count();
+        // The length the threshold allows, rounded down; one fewer, scored
+        // rounding down, stays strictly below `score` at any text length.
+        let allowed = text_length * score.as_basis_points() as usize
+            / Score::PERFECT.as_basis_points() as usize;
+        let shortened_length = allowed.checked_sub(1)?;
+        Some(ShortenResult::new(
+            shortened_length,
+            Score::from_fraction_floor(shortened_length, text_length),
+        ))
     }
 
     fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String {
@@ -69,12 +67,22 @@ pub mod tests {
 
         #[test]
         fn returned_result_scores_strictly_below_threshold_and_is_shorter() {
-            let texts = ["a", "ab", "0123456789", "Hello 👋 World", "混合 text 测试"];
+            let long_text = "x".repeat(30_000);
+            let texts = [
+                "a",
+                "ab",
+                "0123456789",
+                "Hello 👋 World",
+                "混合 text 测试",
+                long_text.as_str(),
+            ];
             for text in texts {
                 let input_len = text.chars().count();
+                let mut returned = 0;
                 for basis_points in (0..=10_000).step_by(50) {
                     let score = Score::from_basis_points(basis_points);
                     if let Some(result) = FreeText::next_shorten_worse_than(&text, score) {
+                        returned += 1;
                         assert!(
                             result.score() < score,
                             "score {} not below {} for {:?}",
@@ -92,7 +100,17 @@ pub mod tests {
                         );
                     }
                 }
+                assert!(returned > 0, "no shortening returned for {:?}", text);
             }
+        }
+
+        #[test]
+        fn long_text_at_half_scores_below_half() {
+            let text = "x".repeat(30_000);
+            let threshold = Score::from_basis_points(5000);
+            let result = FreeText::next_shorten_worse_than(&text, threshold).unwrap();
+            assert_eq!(result.len(), 14_999);
+            assert!(result.score() < threshold);
         }
     }
 

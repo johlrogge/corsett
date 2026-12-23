@@ -158,6 +158,32 @@ impl Score {
         Self(scaled.min(Self::SCALE))
     }
 
+    /// Creates a Score from the fraction `part / whole`, rounded down to a
+    /// whole basis point.
+    ///
+    /// Rounding down keeps a score derived from a shorter length strictly
+    /// below the score of a longer one, however long the text. Fractions
+    /// above 1 are clamped to PERFECT; a `whole` of 0 gives USELESS.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use corsett::Score;
+    ///
+    /// assert_eq!(Score::from_fraction_floor(1, 2), Score::from_basis_points(5000));
+    /// // 14999 / 30000 is 4999.67 basis points; it rounds down, not up to 5000
+    /// assert_eq!(Score::from_fraction_floor(14_999, 30_000), Score::from_basis_points(4999));
+    /// assert_eq!(Score::from_fraction_floor(3, 2), Score::PERFECT);
+    /// assert_eq!(Score::from_fraction_floor(1, 0), Score::USELESS);
+    /// ```
+    pub fn from_fraction_floor(part: usize, whole: usize) -> Self {
+        let basis_points = (part as u128 * Self::SCALE as u128)
+            .checked_div(whole as u128)
+            .unwrap_or(0)
+            .min(Self::SCALE as u128);
+        Self(basis_points as u16)
+    }
+
     /// Creates a Score from a u16 value in basis points (0-10000)
     pub const fn from_basis_points(value: u16) -> Self {
         if value > Self::SCALE {
@@ -605,13 +631,14 @@ pub trait ShortenAny {
 /// impl ShortenAlgorithm for SimpleAlgorithm {
 ///     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
 ///         let len = text.as_ref().chars().count();
-///         // Drop one character below the length the threshold allows,
-///         // so the result scores strictly below `score`.
-///         let allowed = (len as f32 * f32::from(score)) as usize;
+///         // The length the threshold allows, rounded down
+///         let allowed = len * score.as_basis_points() as usize
+///             / Score::PERFECT.as_basis_points() as usize;
+///         // One character fewer, scored rounding down, is strictly below `score`
 ///         let target_len = allowed.checked_sub(1)?;
 ///         Some(ShortenResult::new(
 ///             target_len,
-///             Score::from_f32(target_len as f32 / len as f32),
+///             Score::from_fraction_floor(target_len, len),
 ///         ))
 ///     }
 ///
@@ -619,6 +646,11 @@ pub trait ShortenAny {
 ///         text.as_ref().chars().take(to_length).collect()
 ///     }
 /// }
+///
+/// let long_text = "x".repeat(30_000);
+/// let result = SimpleAlgorithm::next_shorten_worse_than(&long_text, Score::BASIC).unwrap();
+/// assert!(result.score() < Score::BASIC);
+/// assert!(result.len() < 30_000);
 /// ```
 pub trait ShortenAlgorithm {
     /// Returns the next shortening of `text` whose score is strictly below `score`.
