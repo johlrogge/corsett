@@ -1,10 +1,28 @@
+//! Shortens text and fits rows into terminal columns.
+//!
+//! [`ColumnSizingConfigBuilder::build`] returns a [`ColumnSizingConfig`],
+//! which callers can name from the crate root:
+//!
+//! ```
+//! use corsett::{ColumnSizingConfig, ColumnSizingConfigBuilder, RemovalPolicy};
+//!
+//! let config: ColumnSizingConfig<1> = ColumnSizingConfigBuilder::new()
+//!     .terminal_width(40)
+//!     .gap_size(2)
+//!     .removal_policies([RemovalPolicy::Never])
+//!     .build();
+//! # let _ = config;
+//! ```
+
 pub mod shortener;
 mod tabular;
 
 use std::fmt::Display;
 
 pub use shortener::{PathColumn, PathSegment, PathShortener};
-pub use tabular::{ColumnSizingConfigBuilder, RemovalPolicy, Row, resize_columns};
+pub use tabular::{
+    ColumnSizingConfig, ColumnSizingConfigBuilder, RemovalPolicy, Row, resize_columns,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShortenResult {
@@ -98,9 +116,9 @@ impl Score {
     /// containing all of the original information.
     pub const PERFECT: Score = Score(Self::SCALE); // 100%
 
-    /// Creates a new Score from a value between 0.0 and 1.0.
-    /// Values outside this range will be clamped.
-    /// NaN and infinite values are converted to USELESS and PERFECT respectively.
+    /// Creates a Score from a floating point value between 0.0 and 1.0.
+    /// Values outside this range are clamped.
+    /// NaN becomes USELESS; positive and negative infinity become PERFECT and USELESS.
     ///
     /// # Examples
     ///
@@ -108,20 +126,18 @@ impl Score {
     /// use corsett::Score;
     ///
     /// // Regular values are clamped between 0.0 and 1.0
-    /// assert_eq!(Score::new(0.5), Score::from_f32(0.5));
-    /// assert_eq!(Score::new(1.5), Score::PERFECT);  // Clamped to 1.0
-    /// assert_eq!(Score::new(-0.5), Score::USELESS); // Clamped to 0.0
+    /// assert_eq!(Score::from_f32(0.5), Score::from_basis_points(5000));
+    /// assert_eq!(Score::from_f32(1.5), Score::PERFECT);  // Clamped to 1.0
+    /// assert_eq!(Score::from_f32(-0.5), Score::USELESS); // Clamped to 0.0
     ///
     /// // Special values are handled appropriately
-    /// assert_eq!(Score::new(f32::NAN), Score::USELESS);
-    /// assert_eq!(Score::new(f32::INFINITY), Score::PERFECT);
-    /// assert_eq!(Score::new(f32::NEG_INFINITY), Score::USELESS);
+    /// assert_eq!(Score::from_f32(f32::NAN), Score::USELESS);
+    /// assert_eq!(Score::from_f32(f32::INFINITY), Score::PERFECT);
+    /// assert_eq!(Score::from_f32(f32::NEG_INFINITY), Score::USELESS);
+    ///
+    /// // From<f32> does the same
+    /// assert_eq!(Score::from(0.5_f32), Score::from_f32(0.5));
     /// ```
-    pub fn new(value: f32) -> Self {
-        Self::from_f32(value)
-    }
-
-    /// Creates a Score from a floating point value (0.0 to 1.0)
     pub fn from_f32(value: f32) -> Self {
         // Handle special cases first
         if value.is_nan() {
@@ -140,6 +156,32 @@ impl Score {
         let clamped = value.clamp(0.0, 1.0);
         let scaled = (clamped * Self::SCALE as f32).round() as u16;
         Self(scaled.min(Self::SCALE))
+    }
+
+    /// Creates a Score from the fraction `part / whole`, rounded down to a
+    /// whole basis point.
+    ///
+    /// Rounding down keeps a score derived from a shorter length strictly
+    /// below the score of a longer one, however long the text. Fractions
+    /// above 1 are clamped to PERFECT; a `whole` of 0 gives USELESS.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use corsett::Score;
+    ///
+    /// assert_eq!(Score::from_fraction_floor(1, 2), Score::from_basis_points(5000));
+    /// // 14999 / 30000 is 4999.67 basis points; it rounds down, not up to 5000
+    /// assert_eq!(Score::from_fraction_floor(14_999, 30_000), Score::from_basis_points(4999));
+    /// assert_eq!(Score::from_fraction_floor(3, 2), Score::PERFECT);
+    /// assert_eq!(Score::from_fraction_floor(1, 0), Score::USELESS);
+    /// ```
+    pub fn from_fraction_floor(part: usize, whole: usize) -> Self {
+        let basis_points = (part as u128 * Self::SCALE as u128)
+            .checked_div(whole as u128)
+            .unwrap_or(0)
+            .min(Self::SCALE as u128);
+        Self(basis_points as u16)
     }
 
     /// Creates a Score from a u16 value in basis points (0-10000)
@@ -443,14 +485,14 @@ pub trait Shorten: AsRef<str> + Sized {
     /// The algorithm used to shorten this type of text.
     type Algorithm: ShortenAlgorithm;
 
-    /// Attempts to shorten the text to achieve a quality score better than the given threshold.
+    /// Returns the next shortening whose score is strictly below `score`.
     ///
-    /// Returns `Some(ShortenResult)` if the text can be shortened while maintaining
-    /// a score better than the threshold, or `None` if no suitable shortening is possible.
+    /// Returns `Some(ShortenResult)` with `result.score() < score`, or `None` if
+    /// the text cannot be shortened to a score below `score`.
     ///
     /// # Arguments
     ///
-    /// * `score` - The minimum quality score threshold
+    /// * `score` - The threshold; a returned result scores strictly below it
     ///
     /// # Examples
     ///
@@ -468,7 +510,7 @@ pub trait Shorten: AsRef<str> + Sized {
     ///
     /// let result = result.unwrap();
     /// assert!(result.len() < 23); // Shorter than original
-    /// assert!(result.score() < Score::BASIC); // Better than threshold
+    /// assert!(result.score() < Score::BASIC); // Worse than threshold
     /// ```
     fn next_shorten_worse_than(&self, score: Score) -> Option<ShortenResult> {
         Self::Algorithm::next_shorten_worse_than(self, score)
@@ -560,7 +602,9 @@ pub trait Shorten: AsRef<str> + Sized {
 /// }
 /// ```
 pub trait ShortenAny {
-    /// Attempts to shorten the text to achieve a quality score better than the given threshold.
+    /// Returns the next shortening whose score is strictly below `score`, or `None`.
+    ///
+    /// See [`Shorten::next_shorten_worse_than`].
     fn next_shorten_worse_than(&self, score: Score) -> Option<ShortenResult>;
 
     /// Returns the result representing the unshortened (original) text.
@@ -587,32 +631,39 @@ pub trait ShortenAny {
 /// impl ShortenAlgorithm for SimpleAlgorithm {
 ///     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
 ///         let len = text.as_ref().chars().count();
-///         let target_len = (len as f32 * f32::from(score)) as usize;
-///         
-///         if target_len < len {
-///             Some(ShortenResult::new(target_len, score))
-///         } else {
-///             None
-///         }
+///         // The length the threshold allows, rounded down
+///         let allowed = len * score.as_basis_points() as usize
+///             / Score::PERFECT.as_basis_points() as usize;
+///         // One character fewer, scored rounding down, is strictly below `score`
+///         let target_len = allowed.checked_sub(1)?;
+///         Some(ShortenResult::new(
+///             target_len,
+///             Score::from_fraction_floor(target_len, len),
+///         ))
 ///     }
 ///
 ///     fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String {
 ///         text.as_ref().chars().take(to_length).collect()
 ///     }
 /// }
+///
+/// let long_text = "x".repeat(30_000);
+/// let result = SimpleAlgorithm::next_shorten_worse_than(&long_text, Score::BASIC).unwrap();
+/// assert!(result.score() < Score::BASIC);
+/// assert!(result.len() < 30_000);
 /// ```
 pub trait ShortenAlgorithm {
-    /// Attempts to find a way to shorten the text while maintaining a score better than the threshold.
+    /// Returns the next shortening of `text` whose score is strictly below `score`.
     ///
     /// # Arguments
     ///
     /// * `text` - The text to potentially shorten
-    /// * `score` - The minimum acceptable quality score
+    /// * `score` - The threshold; a returned result scores strictly below it
     ///
     /// # Returns
     ///
-    /// * `Some(ShortenResult)` if shortening is possible with acceptable quality
-    /// * `None` if no acceptable shortening is available
+    /// * `Some(ShortenResult)` with `result.score() < score`
+    /// * `None` if no shortening scores below `score`
     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult>;
     /// Performs the actual shortening to a specific length.
     ///

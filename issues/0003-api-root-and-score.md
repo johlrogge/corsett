@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 ---
 
 # Crate root exports ColumnSizingConfig; Score has one constructor
