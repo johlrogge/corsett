@@ -19,7 +19,7 @@ mod tabular;
 
 use std::fmt::Display;
 
-pub use shortener::{PathColumn, PathSegment, PathShortener};
+pub use shortener::{PathColumn, PathShortener};
 pub use tabular::{
     ColumnSizingConfig, ColumnSizingConfigBuilder, RemovalPolicy, Row, resize_columns,
 };

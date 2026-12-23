@@ -473,4 +473,47 @@ mod tests {
             }
         }
     }
+    mod path_column {
+        use super::*;
+        use crate::shortener::PathColumn;
+
+        struct PathRow(PathColumn);
+        impl Row<1> for PathRow {
+            fn get_cell(&self, _index: usize) -> &dyn ShortenAny {
+                &self.0
+            }
+        }
+
+        #[test]
+        fn shrinks_a_path_to_fit_the_terminal_width() {
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new()
+                    .removal_policies([RemovalPolicy::Never])
+                    .terminal_width(8)
+                    .max_depth(50)
+                    .build(),
+                &[PathRow(PathColumn::new("/aaaa/bbbb/cccc"))],
+            );
+
+            // Offers run 14, 12, 11, 9, 8; balancing 15 down to 8 shrinks
+            // a, b, c to 3, then to 2, then a to 1.
+            assert_eq!(vec![["/a/bb/cc".to_owned()]], resized);
+        }
+
+        #[test]
+        fn shrinks_a_path_to_its_minimum_when_only_that_fits() {
+            // FreeText's lengths for 15 chars skip from 8 to 6; the minimum,
+            // 7, must still be offered.
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new()
+                    .removal_policies([RemovalPolicy::Never])
+                    .terminal_width(7)
+                    .max_depth(50)
+                    .build(),
+                &[PathRow(PathColumn::new("a/b/c/ddddddddd"))],
+            );
+
+            assert_eq!(vec![["a/b/c/d".to_owned()]], resized);
+        }
+    }
 }
