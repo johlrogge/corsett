@@ -10,12 +10,13 @@ corsett does two things:
   - `RightEllipsis` and `LeftEllipsis` wrap another algorithm and mark the
     cut with a character such as `…`.
   - `PathShortener` shortens a path by balancing its segment lengths, keeps
-    a leading `/`, and never goes below one character per segment.
+    a leading `/`, and never goes below one character per non-empty segment.
     `PathColumn::with_home` writes the home directory as `~`; corsett never
     reads the environment, so the caller passes the home directory in.
   - `WithIcon` wraps another algorithm and shows a single icon once the
     score drops to a threshold.
-  - `MinLength` wraps another algorithm and stops it at a minimum length.
+  - `MinLength` wraps another algorithm and offers only lengths above a
+    minimum.
 - **Fits rows into a terminal width.** `resize_columns` takes rows of
   shortenable cells and shortens the columns, the one that loses least
   first, until the row fits the width.
