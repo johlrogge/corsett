@@ -14,6 +14,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   column reserved between each two columns, and narrower cells than in
   0.1.0.
 
+### Fixed
+
+- Column shortening now shortens the column that loses least first: each
+  step keeps the candidate with the highest score, then the widest row,
+  then the lowest column index, and tries distinct columns. Outputs can
+  differ from 0.1.0.
+
 ## [0.1.0] - 2026-12-23
 
 The first release.
