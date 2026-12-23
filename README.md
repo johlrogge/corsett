@@ -19,7 +19,7 @@ corsett does two things:
     minimum.
 - **Fits rows into a terminal width.** `resize_columns` takes rows of
   shortenable cells and shortens the columns, the one that loses least
-  first, until the row fits the width.
+  first, until the row, with a gap between columns, fits the width.
 
 ## Examples
 
@@ -33,7 +33,7 @@ assert_eq!(path.as_ref(), "~/projects/corsett");
 assert_eq!(path.do_shorten(12), "~/proje/cors");
 ```
 
-Rows fitted into 30 columns:
+Rows fitted into 30 columns, with a gap of one between columns:
 
 ```rust
 use corsett::shortener::{FreeText, RightEllipsis};
@@ -77,19 +77,22 @@ let rows = [Repo {
 
 let config = ColumnSizingConfigBuilder::new()
     .terminal_width(30)
+    .gap_size(1)
     .removal_policies([RemovalPolicy::Never, RemovalPolicy::Never])
     .max_depth(50)
     .build();
 
 let [path, title] = &resize_columns(config, &rows)[0];
-assert_eq!((path.as_str(), title.as_str()), ("~/p/c", "Shortens text and fits r…"));
+assert_eq!((path.as_str(), title.as_str()), ("~/p/c", "Shortens text and fits…"));
+
+// resize_columns adds no gaps; the caller joins the columns.
+assert_eq!(format!("{path} {title}"), "~/p/c Shortens text and fits…");
 ```
 
 ## Known limitations in 0.1.0
 
-`ColumnSizingConfigBuilder` accepts removal policies and a gap size, but
-`resize_columns` does not apply them yet: no column is removed, and the
-width it fits is the sum of the cells, without gaps.
+`ColumnSizingConfigBuilder` accepts removal policies, but `resize_columns`
+does not apply them yet: no column is removed.
 
 ## Using it
 
