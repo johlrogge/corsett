@@ -1,5 +1,5 @@
 ---
-status: open
+status: doing
 ---
 
 # Column shortening shortens the column that loses least first
