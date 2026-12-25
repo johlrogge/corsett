@@ -12,19 +12,29 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   highest score every cell can keep with the row still fitting, shortens
   each column to the widest of its cells at that score, and breaks ties
   between columns that lose the same as before: the widest row first,
-  then the lowest column index. A `BelowScore(s)` column is removed only
-  after its shortenings scoring exactly `s` were tried, and before any
-  column is shortened below `s`. Each cell is rendered at its best offer
+  then the lowest column index. Each cell is rendered at its best offer
   that fits its column.
-- Outputs can differ from 0.2.0 where the step search skipped lengths a
-  shortener offers, so it shortened further than needed, or removed a
-  column that fit at its threshold. For example, `"hello world"` with
+- A `BelowScore(s)` column is removed only after every column's
+  shortenings scoring exactly `s` were tried, and before any column is
+  shortened below `s`. 0.2.0 tied a removal at `s` against a shortening
+  at `s` by fitted width, so it could remove a column while another could
+  still shorten at `s`.
+- Outputs can differ from 0.2.0, for two reasons: the step search skipped
+  lengths a shortener offers, so it shortened further than needed or
+  removed a column that fit at its threshold; and `FreeText` skipped
+  lengths too (see Fixed). For example, `"hello world"` with
   `BelowScore(INFORMATIVE)` fits 7 columns as `"hello w"` where 0.2.0
   removed it, and the README's title at width 30 is `"Shortens text
   and…"` where 0.2.0 gave `"Shortens text an…"`.
-- Offers that break the `next_shorten_worse_than` contract, by not scoring
-  below the threshold asked for or by emptying a non-empty cell, count as
-  no offer.
+- `ShortenAlgorithm::next_shorten_worse_than` documents its contract: it
+  returns the longest result the algorithm offers scoring strictly below
+  `score`, takes any score from 0 to 10000, and is monotone: a higher
+  `score` never gives a lower-scoring result, and for one text a longer
+  result never scores lower. This is a stricter rule for third-party
+  algorithms.
+- `resize_columns` counts offers that break that contract, by not scoring
+  below the threshold asked for or by emptying a non-empty cell, as no
+  offer.
 
 ### Deprecated
 
@@ -36,6 +46,22 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - #8: with the defaults, `resize_columns` fits a row however many
   characters must go; the default `max_depth` of 10 left long paths
   wider than the width.
+- `WithIcon` returns `None` at `Score::USELESS`: its icon scores USELESS,
+  which is not below it.
+- `WithIcon` offers its icon at every score above USELESS when the wrapped
+  algorithm has nothing above the threshold; before, it offered the icon
+  at or below the threshold but nothing above it.
+- `WithIcon` offers no icon for text of one character or less, where the
+  icon would not shorten it.
+- `WithIcon::do_shorten` renders the icon only for the icon's own offer:
+  text that fits is returned as is, and a one-character result of the
+  wrapped algorithm is rendered as text, not as the icon.
+- `FreeText` computes in 128 bits, so very long text can't overflow on
+  32-bit targets.
+- `FreeText` returns the longest length scoring below `score`, rounding up
+  where it rounded down, so it steps one character at a time. This makes
+  `LeftEllipsis` and `RightEllipsis` monotone: at full score on some
+  lengths they offered a shorter result than just below it.
 
 ## [0.2.0] - 2026-12-24
 

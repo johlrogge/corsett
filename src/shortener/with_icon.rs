@@ -11,47 +11,72 @@ pub struct WithIcon<A: ShortenAlgorithm, const ICON: char, const THRESHOLD: u16>
     _algorithm: PhantomData<A>,
 }
 
+impl<A: ShortenAlgorithm, const ICON: char, const THRESHOLD: u16> WithIcon<A, ICON, THRESHOLD> {
+    const ICON_RESULT: ShortenResult = ShortenResult {
+        length: 1,
+        score: Score::USELESS,
+    };
+
+    fn threshold() -> Score {
+        Score::from_basis_points(THRESHOLD)
+    }
+
+    /// The underlying result for `score`, if it scores above `THRESHOLD`.
+    fn above_threshold<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
+        A::next_shorten_worse_than(text, score)
+            .filter(|result| result.score().is_better_than(&Self::threshold()))
+    }
+
+    /// Whether the icon is shorter than `text`, so worth offering.
+    fn icon_shortens<T: AsRef<str>>(text: &T) -> bool {
+        text.as_ref().chars().nth(Self::ICON_RESULT.len()).is_some()
+    }
+
+    /// The shortest underlying result above `THRESHOLD`: a binary search for
+    /// the lowest score that still gets one, which the contract makes valid.
+    fn shortest_above_threshold<T: AsRef<str>>(text: &T) -> Option<ShortenResult> {
+        let (mut low, mut high) = (
+            THRESHOLD.saturating_add(1),
+            Score::PERFECT.as_basis_points(),
+        );
+        let mut found = None;
+        while low <= high {
+            let mid = low + (high - low) / 2;
+            match Self::above_threshold(text, Score::from_basis_points(mid)) {
+                Some(result) => {
+                    found = Some(result);
+                    high = mid - 1;
+                }
+                None => low = mid + 1,
+            }
+        }
+        found
+    }
+}
+
 impl<A: ShortenAlgorithm, const ICON: char, const THRESHOLD: u16> ShortenAlgorithm
     for WithIcon<A, ICON, THRESHOLD>
 {
+    /// The underlying result while it scores above `THRESHOLD`, else the
+    /// icon. The icon scores USELESS, so it is offered only above that, and
+    /// only for text longer than the icon.
     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
-        // First, try the underlying algorithm
-        match A::next_shorten_worse_than(text, score) {
-            Some(result) => {
-                // Check if this result would be at or below our threshold
-                let threshold_score = Score::from_basis_points(THRESHOLD);
-
-                // If the result's score is at or below threshold, return icon only
-                if !result.score().is_better_than(&threshold_score) {
-                    // Return a result that's just the icon (1 character)
-                    Some(ShortenResult::new(1, Score::USELESS))
-                } else {
-                    Some(result)
-                }
-            }
-            None => {
-                // The underlying algorithm can't shorten at this score
-                // But we might still be able to return the icon if the requested
-                // score is at or below our threshold
-                let threshold_score = Score::from_basis_points(THRESHOLD);
-
-                if !score.is_better_than(&threshold_score) {
-                    // The requested score is at or below threshold, return icon
-                    Some(ShortenResult::new(1, Score::USELESS))
-                } else {
-                    // Can't shorten to meet the requested score
-                    None
-                }
-            }
-        }
+        let icon = Self::ICON_RESULT;
+        Self::above_threshold(text, score)
+            .or_else(|| (Self::icon_shortens(text) && icon.score() < score).then_some(icon))
     }
 
+    /// The icon for the icon's own offer; otherwise the text, shortened by
+    /// the underlying algorithm when it doesn't fit.
     fn do_shorten<T: AsRef<str>>(text: &T, to_length: usize) -> String {
-        if to_length == 1 {
-            // When shortening to 1 character, always return the icon
+        let is_icon_offer = to_length == Self::ICON_RESULT.len()
+            && Self::icon_shortens(text)
+            && Self::shortest_above_threshold(text).is_none_or(|r| r.len() != to_length);
+        if is_icon_offer {
             ICON.to_string()
+        } else if text.as_ref().chars().nth(to_length).is_none() {
+            text.as_ref().to_string()
         } else {
-            // Otherwise use the underlying algorithm
             A::do_shorten(text, to_length)
         }
     }
@@ -120,6 +145,30 @@ mod with_icon_tests {
     }
 
     #[test]
+    fn do_shorten_keeps_text_that_fits() {
+        assert_eq!(GitIcon::do_shorten(&"a", 1), "a");
+        assert_eq!(GitIcon::do_shorten(&"hello", 5), "hello");
+        assert_eq!(GitIcon::do_shorten(&"hello", 10), "hello");
+    }
+
+    #[test]
+    fn do_shorten_renders_an_underlying_offer_of_one_character_as_text() {
+        let text = "ab";
+        // FreeText offers 1 of 2 characters at 0.5, above the 0.4 threshold
+        let offer = GitIcon::next_shorten_worse_than(&text, Score::PERFECT).unwrap();
+        assert_eq!(offer, ShortenResult::new(1, Score::from_basis_points(5000)));
+        assert_eq!(GitIcon::do_shorten(&text, offer.len()), "a");
+    }
+
+    #[test]
+    fn do_shorten_renders_the_icon_offer_as_the_icon() {
+        let text = "has uncommitted changes";
+        let offer = GitIcon::next_shorten_worse_than(&text, Score::BASIC).unwrap();
+        assert_eq!(offer, ShortenResult::new(1, Score::USELESS));
+        assert_eq!(GitIcon::do_shorten(&text, offer.len()), "!");
+    }
+
+    #[test]
     fn do_shorten_uses_underlying_algorithm_for_longer_lengths() {
         let text = "hello world";
 
@@ -177,11 +226,23 @@ mod with_icon_tests {
         let shortened4 = GitIcon::do_shorten(&text, 1);
         assert_eq!(shortened4, "!");
 
-        // Currently at USELESS (0.0), can still return icon
+        // Currently at USELESS (0.0), the icon is no worse, so nothing is
         let result5 = GitIcon::next_shorten_worse_than(&text, Score::USELESS);
-        assert!(result5.is_some());
-        assert_eq!(result5.unwrap().len(), 1);
-        let shortened5 = GitIcon::do_shorten(&text, 1);
-        assert_eq!(shortened5, "!");
+        assert_eq!(result5, None);
+    }
+
+    #[test]
+    fn offers_the_icon_above_the_threshold_when_the_inner_has_nothing() {
+        type IconAboveMin = WithIcon<crate::shortener::MinLength<FreeText, 30>, '!', 4000>;
+        let text = "has uncommitted changes";
+        let result = IconAboveMin::next_shorten_worse_than(&text, Score::PERFECT);
+        assert_eq!(result, Some(ShortenResult::new(1, Score::USELESS)));
+    }
+
+    #[test]
+    fn offers_no_icon_for_text_no_longer_than_the_icon() {
+        for text in ["", "a"] {
+            assert_eq!(GitIcon::next_shorten_worse_than(&text, Score::BASIC), None);
+        }
     }
 }

@@ -490,10 +490,11 @@ pub trait Shorten: AsRef<str> + Sized {
     /// The algorithm used to shorten this type of text.
     type Algorithm: ShortenAlgorithm;
 
-    /// Returns the next shortening whose score is strictly below `score`.
+    /// Returns the best shortening that scores strictly below `score`, or
+    /// `None` if none does.
     ///
-    /// Returns `Some(ShortenResult)` with `result.score() < score`, or `None` if
-    /// the text cannot be shortened to a score below `score`.
+    /// It keeps the contract of [`ShortenAlgorithm::next_shorten_worse_than`]:
+    /// a higher `score` never gives a lower-scoring result.
     ///
     /// # Arguments
     ///
@@ -607,9 +608,10 @@ pub trait Shorten: AsRef<str> + Sized {
 /// }
 /// ```
 pub trait ShortenAny {
-    /// Returns the next shortening whose score is strictly below `score`, or `None`.
+    /// Returns the best shortening that scores strictly below `score`, or
+    /// `None`.
     ///
-    /// See [`Shorten::next_shorten_worse_than`].
+    /// It keeps the contract of [`ShortenAlgorithm::next_shorten_worse_than`].
     fn next_shorten_worse_than(&self, score: Score) -> Option<ShortenResult>;
 
     /// Returns the result representing the unshortened (original) text.
@@ -636,10 +638,13 @@ pub trait ShortenAny {
 /// impl ShortenAlgorithm for SimpleAlgorithm {
 ///     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
 ///         let len = text.as_ref().chars().count();
-///         // The length the threshold allows, rounded down
-///         let allowed = len * score.as_basis_points() as usize
-///             / Score::PERFECT.as_basis_points() as usize;
-///         // One character fewer, scored rounding down, is strictly below `score`
+///         // The length the threshold allows, rounded up; in u128, so no
+///         // length overflows, and at most `len`, so it fits a usize
+///         let allowed = (len as u128 * u128::from(score.as_basis_points()))
+///             .div_ceil(u128::from(Score::PERFECT.as_basis_points()))
+///             as usize;
+///         // One character fewer, scored rounding down, is the longest
+///         // length strictly below `score`
 ///         let target_len = allowed.checked_sub(1)?;
 ///         Some(ShortenResult::new(
 ///             target_len,
@@ -658,17 +663,21 @@ pub trait ShortenAny {
 /// assert!(result.len() < 30_000);
 /// ```
 pub trait ShortenAlgorithm {
-    /// Returns the next shortening of `text` whose score is strictly below `score`.
+    /// Returns the best shortening of `text` that scores strictly below
+    /// `score`: the longest result this algorithm offers below `score`, or
+    /// `None` if it offers none.
     ///
-    /// # Arguments
+    /// # Contract
     ///
-    /// * `text` - The text to potentially shorten
-    /// * `score` - The threshold; a returned result scores strictly below it
+    /// Callers, such as a search over score levels, rely on this:
     ///
-    /// # Returns
-    ///
-    /// * `Some(ShortenResult)` with `result.score() < score`
-    /// * `None` if no shortening scores below `score`
+    /// * Every score from 0 to 10000 basis points is valid input.
+    /// * A returned result scores strictly below `score`, so at
+    ///   [`Score::USELESS`] the answer is `None`.
+    /// * Monotone: a higher `score` never gives a lower-scoring result,
+    ///   where `None` counts lowest.
+    /// * For one `text`, across all scores, a longer result never scores
+    ///   lower than a shorter one.
     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult>;
     /// Performs the actual shortening to a specific length.
     ///

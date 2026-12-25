@@ -966,9 +966,10 @@ mod tests {
 
             #[test]
             fn a_column_is_shortened_down_to_its_threshold_before_removal() {
-                // "hello world" keeps INFORMATIVE down to 7/11; 6/11 is
-                // below, so it is removed rather than shortened to 6. "a"
-                // can't shorten without emptying.
+                // "hello world" steps one character at a time: 10/11 down to
+                // 7/11 are all above INFORMATIVE, so it shortens to 7 before
+                // its next, 6/11, would be below it; narrower than that, it
+                // is removed. "a" can't shorten without emptying.
                 let resize_to = |terminal_width| {
                     resize(
                         [
