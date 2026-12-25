@@ -7,10 +7,10 @@ pub struct FreeText();
 impl ShortenAlgorithm for FreeText {
     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
         let text_length = text.as_ref().chars().count();
-        // The length the threshold allows, rounded down; one fewer, scored
-        // rounding down, stays strictly below `score` at any text length.
-        let allowed = text_length * score.as_basis_points() as usize
-            / Score::PERFECT.as_basis_points() as usize;
+        // The length the threshold allows, rounded up; one fewer, scored
+        // rounding down, is the longest length strictly below `score`.
+        let allowed = (text_length * score.as_basis_points() as usize)
+            .div_ceil(Score::PERFECT.as_basis_points() as usize);
         let shortened_length = allowed.checked_sub(1)?;
         Some(ShortenResult::new(
             shortened_length,
@@ -124,7 +124,7 @@ pub mod tests {
 
             // Test shorten_more_than
             let result = FreeText::next_shorten_worse_than(&text, Score::from_f32(0.5)).unwrap();
-            assert_eq!(result.len(), 5); // floor(13 * 0.5) - 1 = 5
+            assert_eq!(result.len(), 6); // ceil(13 * 0.5) - 1 = 6
 
             // Test do_shorten - should not panic
             let shortened = FreeText::do_shorten(&text, 7);
@@ -209,11 +209,12 @@ pub mod tests {
 
             // Test various scores
             let test_cases = vec![
-                (Score::from_f32(0.9), Some(10)), // floor(13 * 0.9) - 1 = 10
-                (Score::from_f32(0.5), Some(5)),  // floor(13 * 0.5) - 1 = 5
-                (Score::from_f32(0.3), Some(2)),  // floor(13 * 0.3) - 1 = 2
-                (Score::from_f32(0.1), Some(0)),  // floor(13 * 0.1) - 1 = 0 (returns Some(0))
-                (Score::from_f32(0.07), None),    // floor(13 * 0.07) - 1 = -1 (returns None)
+                (Score::from_f32(0.9), Some(11)), // ceil(13 * 0.9) - 1 = 11
+                (Score::from_f32(0.5), Some(6)),  // ceil(13 * 0.5) - 1 = 6
+                (Score::from_f32(0.3), Some(3)),  // ceil(13 * 0.3) - 1 = 3
+                (Score::from_f32(0.1), Some(1)),  // ceil(13 * 0.1) - 1 = 1
+                (Score::from_f32(0.07), Some(0)), // ceil(13 * 0.07) - 1 = 0
+                (Score::USELESS, None),           // ceil(0) - 1 = -1 (returns None)
             ];
 
             for (score, expected_len) in test_cases {

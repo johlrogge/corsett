@@ -23,6 +23,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   at or below the threshold but nothing above it.
 - `WithIcon` offers no icon for text of one character or less, where the
   icon would not shorten it.
+- `FreeText` returns the longest length scoring below `score`, rounding up
+  where it rounded down, so it steps one character at a time. This makes
+  `LeftEllipsis` and `RightEllipsis` monotone: at full score on some
+  lengths they offered a shorter result than just below it. Outputs of
+  `resize_columns` can differ from 0.2.0.
 
 ## [0.2.0] - 2026-12-24
 

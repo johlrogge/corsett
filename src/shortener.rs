@@ -89,6 +89,22 @@ mod contract {
                 );
             }
 
+            // The best below t: no result it offers at any score is longer
+            // and still scores below t.
+            let mut longest_by_score = vec![None::<usize>; results.len()];
+            for result in results.iter().flatten() {
+                let slot = &mut longest_by_score[usize::from(result.score().as_basis_points())];
+                *slot = (*slot).max(Some(result.len()));
+            }
+            let mut longest_below = None;
+            for (t, result) in results.iter().enumerate() {
+                assert!(
+                    result.map(|r| r.len()) >= longest_below,
+                    "{text:?} at {t}: {result:?} is not the longest offer below, {longest_below:?}"
+                );
+                longest_below = longest_below.max(longest_by_score[t]);
+            }
+
             let mut results: Vec<ShortenResult> = results.into_iter().flatten().collect();
             results.sort_by_key(|r| r.score());
             let mut longest_lower: Option<ShortenResult> = None;
@@ -120,6 +136,21 @@ mod contract {
     #[test]
     fn min_length() {
         assert_contract::<MinLength<FreeText, 3>>();
+    }
+
+    #[test]
+    fn right_ellipsis() {
+        assert_contract::<RightEllipsis<'…', FreeText>>();
+    }
+
+    #[test]
+    fn left_ellipsis() {
+        assert_contract::<LeftEllipsis<'…', FreeText>>();
+    }
+
+    #[test]
+    fn with_icon_over_right_ellipsis() {
+        assert_contract::<WithIcon<RightEllipsis<'…', FreeText>, '!', 2000>>();
     }
 
     #[test]

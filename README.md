@@ -89,11 +89,11 @@ let config = ColumnSizingConfigBuilder::new()
     .build();
 
 let [path, title] = &resize_columns(config, &rows)[0];
-assert_eq!((path.as_str(), title.as_str()), ("~/proj/cors", "Shortens text an…"));
+assert_eq!((path.as_str(), title.as_str()), ("~/proj/cors", "Shortens text and…"));
 
 // resize_columns adds no gaps; the caller joins the columns with the gap
 // and skips a column that is empty in every row, as a removed column is.
-assert_eq!(format!("{path} {title}"), "~/proj/cors Shortens text an…");
+assert_eq!(format!("{path} {title}"), "~/proj/cors Shortens text and…");
 ```
 
 ## Using it
