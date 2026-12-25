@@ -780,8 +780,8 @@ mod tests {
             fn a_column_is_shortened_down_to_its_threshold_before_removal() {
                 // "hello world" steps one character at a time: 10/11 down to
                 // 7/11 are all above INFORMATIVE, so it shortens to 7 before
-                // its next, 6/11, would be below it. "a" can't shorten
-                // without emptying.
+                // its next, 6/11, would be below it; narrower than that, it
+                // is removed. "a" can't shorten without emptying.
                 let resized = resize(
                     [
                         RemovalPolicy::BelowScore(Score::INFORMATIVE),
@@ -799,6 +799,17 @@ mod tests {
                             RemovalPolicy::Never,
                         ],
                         8 + 1 + 1 - 1,
+                        &[row(["hello world", "a"])],
+                    )
+                );
+                assert_eq!(
+                    vec![row(["", "a"])],
+                    resize(
+                        [
+                            RemovalPolicy::BelowScore(Score::INFORMATIVE),
+                            RemovalPolicy::Never,
+                        ],
+                        8 + 1 + 1 - 2,
                         &[row(["hello world", "a"])],
                     )
                 );

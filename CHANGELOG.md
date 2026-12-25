@@ -9,10 +9,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - `ShortenAlgorithm::next_shorten_worse_than` documents its contract: it
-  returns the best result scoring strictly below `score`, takes any score
-  from 0 to 10000, and is monotone: a higher `score` never gives a
-  lower-scoring result, and a longer result never scores lower. This is a
-  stricter rule for third-party algorithms.
+  returns the longest result the algorithm offers scoring strictly below
+  `score`, takes any score from 0 to 10000, and is monotone: a higher
+  `score` never gives a lower-scoring result, and for one text a longer
+  result never scores lower. This is a stricter rule for third-party
+  algorithms.
 
 ### Fixed
 
@@ -23,6 +24,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   at or below the threshold but nothing above it.
 - `WithIcon` offers no icon for text of one character or less, where the
   icon would not shorten it.
+- `WithIcon::do_shorten` renders the icon only for the icon's own offer:
+  text that fits is returned as is, and a one-character result of the
+  wrapped algorithm is rendered as text, not as the icon.
+- `FreeText` computes in 128 bits, so very long text can't overflow on
+  32-bit targets.
 - `FreeText` returns the longest length scoring below `score`, rounding up
   where it rounded down, so it steps one character at a time. This makes
   `LeftEllipsis` and `RightEllipsis` monotone: at full score on some

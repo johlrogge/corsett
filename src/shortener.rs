@@ -53,15 +53,22 @@ mod contract {
     const LONG: &str = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do \
                         eiusmod tempor incididunt ut labore et dolore magna aliqua";
 
-    const TEXTS: [&str; 5] = [
+    const TEXTS: [&str; 7] = [
         "",
         "a",
+        "ab",
         "short",
+        "🦀é/ü",
         "/home/someone/projects/corsett/src/lib",
         LONG,
     ];
 
-    /// Asserts the contract of `A` on every sample text.
+    /// Asserts the contract of `A` on every sample text: results score below
+    /// `t`, are monotone in `t`, and a longer result never scores lower.
+    ///
+    /// "Best" is checked only against the offers `A` makes at some `t`: no
+    /// offer scoring below `t` is longer than the result at `t`. A shortening
+    /// `A` never offers at all is out of reach of this check.
     fn assert_contract<A: ShortenAlgorithm>() {
         for text in TEXTS {
             let results: Vec<Option<ShortenResult>> = (0..=Score::PERFECT.as_basis_points())
@@ -146,6 +153,16 @@ mod contract {
     #[test]
     fn left_ellipsis() {
         assert_contract::<LeftEllipsis<'…', FreeText>>();
+    }
+
+    #[test]
+    fn right_ellipsis_over_path_shortener() {
+        assert_contract::<RightEllipsis<'…', PathShortener>>();
+    }
+
+    #[test]
+    fn with_icon_over_left_ellipsis_over_path_shortener() {
+        assert_contract::<WithIcon<LeftEllipsis<'…', PathShortener>, '📁', 4000>>();
     }
 
     #[test]

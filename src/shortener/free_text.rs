@@ -8,9 +8,11 @@ impl ShortenAlgorithm for FreeText {
     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
         let text_length = text.as_ref().chars().count();
         // The length the threshold allows, rounded up; one fewer, scored
-        // rounding down, is the longest length strictly below `score`.
-        let allowed = (text_length * score.as_basis_points() as usize)
-            .div_ceil(Score::PERFECT.as_basis_points() as usize);
+        // rounding down, is the longest length strictly below `score`. In
+        // u128, so no text length overflows; the result is at most
+        // `text_length`, so it fits back in a usize.
+        let allowed = (text_length as u128 * u128::from(score.as_basis_points()))
+            .div_ceil(u128::from(Score::PERFECT.as_basis_points())) as usize;
         let shortened_length = allowed.checked_sub(1)?;
         Some(ShortenResult::new(
             shortened_length,
