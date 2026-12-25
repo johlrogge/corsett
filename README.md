@@ -18,12 +18,13 @@ corsett does two things:
   - `MinLength` wraps another algorithm and offers only lengths above a
     minimum.
 - **Fits rows into a terminal width.** `resize_columns` takes rows of
-  shortenable cells and shortens the columns as little as it can: it finds
-  the highest score every cell can keep with the row, with a gap between
-  columns, still fitting the width, however many characters must go.
+  shortenable cells and shortens the columns: it finds the highest score
+  every cell can keep with the row, with a gap between columns, still
+  fitting the width, however many characters must go.
   A column with `RemovalPolicy::BelowScore(s)` is removed, in every row,
   rather than shortened below `s`: a removed column is `""` and takes no
-  gap. A column that can't shrink further is kept, and shortening never
+  gap. The room a removal frees is not yet handed back to the columns
+  shortened before it. A column that can't shrink further is kept, and shortening never
   empties a column. When nothing fits, it returns the narrowest result it
   found, which may be wider than the width.
 

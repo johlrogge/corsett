@@ -194,8 +194,9 @@ impl<'a> Offers<'a> {
         }
     }
 
-    /// The shortest offer that scores at least `score`, else the
-    /// unshortened text.
+    /// The offer with the lowest score that is at least `score`, the
+    /// longest of the offers sharing that score, else the unshortened
+    /// text.
     fn at_or_above(&self, score: Score) -> ShortenResult {
         let lowest = score.as_basis_points() as usize + 1;
         let threshold = partition_point(lowest..THRESHOLDS, |threshold| {
@@ -240,7 +241,7 @@ impl<'a> Cells<'a> {
         cells
     }
 
-    /// The width of the widest cell at its shortest offer that keeps
+    /// The width of the widest cell at its lowest-scoring offer that keeps
     /// `score`; a column without cells is 0 wide.
     fn width_at(&self, score: Score) -> usize {
         self.offers
@@ -338,14 +339,15 @@ fn shorten_columns<const N: usize>(
 
 /// Shortens the cells of `rows` until each row fits `terminal_width`.
 ///
-/// It gives up as little as it can: it finds the highest score that every
-/// cell can keep with the row still fitting, and shortens each column to
-/// the widest of its cells at that score. Columns that would lose the
-/// same are shortened one at a time, the one leaving the widest row
-/// first, then the lowest column index, until the row fits. The search
-/// ends by itself, however many characters must go. Each cell is
-/// rendered at its best offer that fits its column, so a narrow cell in a
-/// wide column is not shortened further than the column needs.
+/// It finds the highest score that every cell can keep with the row still
+/// fitting, and shortens each column to the widest of its cells at that
+/// score. Columns that would lose the same are shortened one at a time,
+/// the one leaving the widest row first, then the lowest column index,
+/// until the row fits. The search ends by itself, however many characters
+/// must go. Each cell is rendered at its best offer that fits its column,
+/// so a narrow cell in a wide column is not shortened further than the
+/// column needs. Room a removal frees is not handed back to the columns
+/// shortened before it.
 ///
 /// The fitted width counts `gap_size` between each two visible columns,
 /// where a column is visible when its widest cell is above 0. The result
@@ -354,9 +356,13 @@ fn shorten_columns<const N: usize>(
 /// that is empty in every row.
 ///
 /// A column with [`RemovalPolicy::BelowScore`] is removed, in every row,
-/// rather than shortened below its threshold: only once its shortenings
-/// that score the threshold exactly have been tried, and before any
-/// column is shortened below that score. A removed column is `""` in
+/// rather than shortened below its threshold `s`: only once every
+/// column's shortenings that score exactly `s` have been tried, and
+/// before any column is shortened below `s`. Unlike 0.2.0, which tied a
+/// removal at `s` against a shortening at `s` by fitted width, no column
+/// is removed at `s` while another can still shorten at `s`. Columns
+/// removed at the same threshold go one at a time, the one leaving the
+/// widest row first. A removed column is `""` in
 /// every row and takes no gap. A column that can't shrink below its
 /// threshold is kept. Shortening never empties a column: a column that is
 /// not removed stays at least one character wide.
@@ -464,7 +470,7 @@ mod tests {
         }
 
         #[test]
-        fn at_or_above_is_the_shortest_offer_keeping_the_score() {
+        fn at_or_above_is_the_lowest_scoring_offer_keeping_the_score() {
             // "hello world" keeps 7/11 = 0.6363 at 7 characters, 6/11 at 6.
             let text = Text("hello world");
             assert_eq!(7, Offers::new(&text).at_or_above(Score::INFORMATIVE).len());
@@ -1250,6 +1256,75 @@ mod tests {
         fn a_10000_char_cell_fits_40_in_few_calls() {
             let calls = calls_to_fit_40(10_000);
             assert!(calls <= 450, "{calls} calls");
+        }
+    }
+
+    mod tie_pass {
+        use super::*;
+
+        /// Text whose only shortening is to `len` at `score`.
+        struct OneOffer {
+            text: &'static str,
+            offer: ShortenResult,
+        }
+
+        impl ShortenAny for OneOffer {
+            fn next_shorten_worse_than(&self, score: Score) -> Option<ShortenResult> {
+                Some(self.offer).filter(|offer| offer.score() < score)
+            }
+            fn unshortened(&self) -> ShortenResult {
+                ShortenResult::new(self.text.chars().count(), Score::PERFECT)
+            }
+            fn do_shorten(&self, to_length: usize) -> String {
+                self.text.chars().take(to_length).collect()
+            }
+        }
+
+        struct TwoOffers([OneOffer; 2]);
+        impl Row<2> for TwoOffers {
+            fn get_cell(&self, index: usize) -> &dyn ShortenAny {
+                &self.0[index]
+            }
+        }
+
+        #[test]
+        fn the_change_leaving_the_widest_row_goes_first_whatever_its_index() {
+            // Both columns shorten to 4 at BASIC: column 0 frees 2
+            // characters, column 1 frees 1. One is enough at 11, so column
+            // 1 goes, though column 0 has the lower index.
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new()
+                    .terminal_width(6 + 1 + 5 - 1)
+                    .build(),
+                &[TwoOffers([
+                    OneOffer {
+                        text: "aaaaaa",
+                        offer: ShortenResult::new(4, Score::BASIC),
+                    },
+                    OneOffer {
+                        text: "bbbbb",
+                        offer: ShortenResult::new(4, Score::BASIC),
+                    },
+                ])],
+            );
+            assert_eq!(vec![["aaaaaa".to_owned(), "bbbb".to_owned()]], resized);
+        }
+
+        #[test]
+        fn of_two_columns_removed_at_one_threshold_the_narrower_goes_first() {
+            // Both are removed below PERFECT; removing "abc" leaves the
+            // wider row, and that fits, though it has the higher index.
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new()
+                    .removal_policies([
+                        RemovalPolicy::BelowScore(Score::PERFECT),
+                        RemovalPolicy::BelowScore(Score::PERFECT),
+                    ])
+                    .terminal_width(6 + 1 + 3 - 1)
+                    .build(),
+                &[["abcdef".to_owned(), "abc".to_owned()]],
+            );
+            assert_eq!(vec![["abcdef".to_owned(), String::new()]], resized);
         }
     }
 }
