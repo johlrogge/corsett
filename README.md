@@ -18,9 +18,9 @@ corsett does two things:
   - `MinLength` wraps another algorithm and offers only lengths above a
     minimum.
 - **Fits rows into a terminal width.** `resize_columns` takes rows of
-  shortenable cells and shortens the columns, the one that loses least
-  first: each step shortens the column whose next shortening keeps the
-  highest score, until the row, with a gap between columns, fits the width.
+  shortenable cells and shortens the columns as little as it can: it finds
+  the highest score every cell can keep with the row, with a gap between
+  columns, still fitting the width, however many characters must go.
   A column with `RemovalPolicy::BelowScore(s)` is removed, in every row,
   rather than shortened below `s`: a removed column is `""` and takes no
   gap. A column that can't shrink further is kept, and shortening never
@@ -85,15 +85,14 @@ let config = ColumnSizingConfigBuilder::new()
     .terminal_width(30)
     .gap_size(1)
     .removal_policies([RemovalPolicy::Never, RemovalPolicy::Never])
-    .max_depth(50)
     .build();
 
 let [path, title] = &resize_columns(config, &rows)[0];
-assert_eq!((path.as_str(), title.as_str()), ("~/proj/cors", "Shortens text an…"));
+assert_eq!((path.as_str(), title.as_str()), ("~/proj/cors", "Shortens text and…"));
 
 // resize_columns adds no gaps; the caller joins the columns with the gap
 // and skips a column that is empty in every row, as a removed column is.
-assert_eq!(format!("{path} {title}"), "~/proj/cors Shortens text an…");
+assert_eq!(format!("{path} {title}"), "~/proj/cors Shortens text and…");
 ```
 
 ## Using it

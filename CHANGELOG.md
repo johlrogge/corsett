@@ -4,6 +4,39 @@ All notable changes to corsett are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and corsett
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `resize_columns` searches by level instead of by steps: it finds the
+  highest score every cell can keep with the row still fitting, shortens
+  each column to the widest of its cells at that score, and breaks ties
+  between columns that lose the same as before: the widest row first,
+  then the lowest column index. A `BelowScore(s)` column is removed only
+  after its shortenings scoring exactly `s` were tried, and before any
+  column is shortened below `s`. Each cell is rendered at its best offer
+  that fits its column.
+- Outputs can differ from 0.2.0 where the step search skipped lengths a
+  shortener offers, so it shortened further than needed, or removed a
+  column that fit at its threshold. For example, `"hello world"` with
+  `BelowScore(INFORMATIVE)` fits 7 columns as `"hello w"` where 0.2.0
+  removed it, and the README's title at width 30 is `"Shortens text
+  and…"` where 0.2.0 gave `"Shortens text an…"`.
+- Offers that break the `next_shorten_worse_than` contract, by not scoring
+  below the threshold asked for or by emptying a non-empty cell, count as
+  no offer.
+
+### Deprecated
+
+- `ColumnSizingConfigBuilder::max_depth` does nothing: the search ends by
+  itself, so there is no depth to limit. Callers can drop the call.
+
+### Fixed
+
+- #8: with the defaults, `resize_columns` fits a row however many
+  characters must go; the default `max_depth` of 10 left long paths
+  wider than the width.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added
