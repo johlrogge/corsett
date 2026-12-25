@@ -11,16 +11,18 @@ pub enum RemovalPolicy {
 }
 
 impl RemovalPolicy {
-    /// The score of removing the column instead of taking its next
-    /// shortening, whose score is `offer`: the threshold when `offer`
-    /// scores below it, else `None`, which keeps the column. Without an
-    /// offer, when the column can't shrink further, it is kept.
-    pub(crate) fn removal_instead_of(&self, offer: Option<Score>) -> Option<Score> {
+    /// The level below which the column is removed, when it can shrink
+    /// below its threshold: just below the shortenings that score the
+    /// threshold exactly, so those are all tried first, and above any
+    /// shortening that scores below it. `None` for a column that is never
+    /// removed.
+    pub(crate) fn removed_below(&self) -> Option<Level> {
         match self {
             RemovalPolicy::Never => None,
-            RemovalPolicy::BelowScore(threshold) => {
-                offer.filter(|score| score < threshold).map(|_| *threshold)
-            }
+            RemovalPolicy::BelowScore(threshold) => Some(Level {
+                score: *threshold,
+                phase: Phase::Shortening,
+            }),
         }
     }
 }
@@ -38,8 +40,6 @@ pub struct ColumnSizingConfig<const N: usize> {
     terminal_width: usize,
     /// Gap size between columns
     gap_size: usize,
-    /// Maximum recursion depth for optimization
-    max_depth: usize,
 }
 
 pub struct ColumnSizingConfigBuilder<const N: usize>(ColumnSizingConfig<N>);
@@ -49,7 +49,6 @@ impl<const N: usize> ColumnSizingConfigBuilder<N> {
             column_removal_policies: [RemovalPolicy::Never; N],
             terminal_width: 80,
             gap_size: 1,
-            max_depth: 10,
         })
     }
 
@@ -68,8 +67,13 @@ impl<const N: usize> ColumnSizingConfigBuilder<N> {
         self
     }
 
-    pub fn max_depth(mut self, max_depth: usize) -> Self {
-        self.0.max_depth = max_depth;
+    /// Does nothing: [`resize_columns`] searches until the row fits or
+    /// nothing narrower is left, with no depth to limit.
+    #[deprecated(
+        since = "0.3.0",
+        note = "does nothing: the search ends by itself, so there is no depth to limit"
+    )]
+    pub fn max_depth(self, _max_depth: usize) -> Self {
         self
     }
 
@@ -90,6 +94,10 @@ impl<const N: usize> ColumnSizingConfig<N> {
             });
         sum.saturating_add(self.gap_size.saturating_mul(visible.saturating_sub(1)))
     }
+
+    fn fits(&self, layout: &[Column]) -> bool {
+        self.fitted_width(layout.iter().map(Column::width)) <= self.terminal_width
+    }
 }
 
 impl<const N: usize> Default for ColumnSizingConfigBuilder<N> {
@@ -98,151 +106,248 @@ impl<const N: usize> Default for ColumnSizingConfigBuilder<N> {
     }
 }
 
-type Cell<'a> = (ShortenResult, &'a dyn ShortenAny);
-
-/// One column for all rows at once: shown, with each row's cell at its
-/// current shortening, or removed.
-#[derive(Clone)]
-enum Column<'a> {
-    Shown(Vec<Cell<'a>>),
-    Removed,
+/// What a level does to a column whose threshold is the level's score:
+/// it is kept while its shortenings that score the threshold are tried,
+/// and removed below that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Phase {
+    Removing,
+    Shortening,
 }
 
-impl Column<'_> {
-    /// The width of the widest cell; a removed column, or one without
-    /// cells, is 0 wide.
-    fn width(&self) -> usize {
-        match self {
-            Column::Shown(cells) => widest(cells),
-            Column::Removed => 0,
+/// How much a layout gives up: every cell keeps at least `score`, and
+/// a column is removed when the level is below the one its policy names.
+/// Levels order by score, then `Removing` below `Shortening`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Level {
+    score: Score,
+    phase: Phase,
+}
+
+/// The number of thresholds `next_shorten_worse_than` tells apart, plus
+/// one above `PERFECT`, below which the unshortened text scores.
+const THRESHOLDS: usize = Score::PERFECT.as_basis_points() as usize + 2;
+
+impl Level {
+    /// Every level, from the lowest at 0 to [`Level::TOP`].
+    const COUNT: usize = (Score::PERFECT.as_basis_points() as usize + 1) * 2;
+    const TOP: usize = Self::COUNT - 1;
+
+    fn at(index: usize) -> Self {
+        Self {
+            score: Score::from_basis_points((index / 2) as u16),
+            phase: match index % 2 {
+                0 => Phase::Removing,
+                _ => Phase::Shortening,
+            },
+        }
+    }
+}
+
+/// The first index in `range` at which `holds` fails, or the range's end
+/// when it never does, given that it holds up to some index and fails
+/// from there on.
+fn partition_point(range: std::ops::Range<usize>, mut holds: impl FnMut(usize) -> bool) -> usize {
+    let (mut low, mut high) = (range.start, range.end);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if holds(middle) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
+/// The shortenings one cell offers, found by searching the threshold of
+/// `next_shorten_worse_than`. Shorter offers score lower.
+///
+/// Offers that break the contract count as none: one that does not score
+/// below the threshold asked for, and one that empties a non-empty cell,
+/// as a shortening never empties a column.
+struct Offers<'a> {
+    cell: &'a dyn ShortenAny,
+    unshortened: ShortenResult,
+}
+
+impl<'a> Offers<'a> {
+    fn new(cell: &'a dyn ShortenAny) -> Self {
+        Self {
+            cell,
+            unshortened: cell.unshortened(),
         }
     }
 
-    /// The cell of `row`, shortened; a removed column renders `""`.
-    fn render(&self, row: usize) -> String {
-        match self {
-            Column::Shown(cells) => {
-                let (result, shortener) = cells[row];
-                shortener.do_shorten(result.length)
+    /// The best offer scoring below the threshold of `basis_points`; above
+    /// `PERFECT`, that is the unshortened text.
+    fn below(&self, basis_points: usize) -> Option<ShortenResult> {
+        match u16::try_from(basis_points) {
+            Ok(points) if points <= Score::PERFECT.as_basis_points() => {
+                let threshold = Score::from_basis_points(points);
+                self.cell
+                    .next_shorten_worse_than(threshold)
+                    .filter(|offer| offer.score() < threshold)
+                    .filter(|offer| !offer.is_empty() || self.unshortened.is_empty())
+            }
+            _ => Some(self.unshortened),
+        }
+    }
+
+    /// The offer with the lowest score that is at least `score`, the
+    /// longest of the offers sharing that score, else the unshortened
+    /// text.
+    fn at_or_above(&self, score: Score) -> ShortenResult {
+        let lowest = score.as_basis_points() as usize + 1;
+        let threshold = partition_point(lowest..THRESHOLDS, |threshold| {
+            !self
+                .below(threshold)
+                .is_some_and(|offer| offer.score() >= score)
+        });
+        self.below(threshold).unwrap_or(self.unshortened)
+    }
+
+    /// The best-scoring offer at most `width` long, else the unshortened
+    /// text.
+    fn within(&self, width: usize) -> ShortenResult {
+        let too_long = partition_point(0..THRESHOLDS, |threshold| {
+            self.below(threshold)
+                .is_none_or(|offer| offer.len() <= width)
+        });
+        self.below(too_long.saturating_sub(1))
+            .filter(|offer| offer.len() <= width)
+            .unwrap_or(self.unshortened)
+    }
+}
+
+/// One column for all rows at once, and the level below which it is
+/// removed.
+struct Cells<'a> {
+    offers: Vec<Offers<'a>>,
+    removed_below: Option<Level>,
+}
+
+impl<'a> Cells<'a> {
+    /// A column with `policy` is removed below the policy's level only
+    /// when it can shrink below its threshold: one that can't is kept.
+    fn new(offers: Vec<Offers<'a>>, policy: RemovalPolicy) -> Self {
+        let mut cells = Self {
+            offers,
+            removed_below: None,
+        };
+        cells.removed_below = policy
+            .removed_below()
+            .filter(|level| cells.width_at(Score::USELESS) < cells.width_at(level.score));
+        cells
+    }
+
+    /// The width of the widest cell at its lowest-scoring offer that keeps
+    /// `score`; a column without cells is 0 wide.
+    fn width_at(&self, score: Score) -> usize {
+        self.offers
+            .iter()
+            .map(|offers| offers.at_or_above(score).len())
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn at(&self, level: Level) -> Column {
+        match self.removed_below {
+            Some(removed_below) if level < removed_below => Column::Removed,
+            _ => Column::Shown {
+                width: self.width_at(level.score),
+            },
+        }
+    }
+
+    /// The cell of `row`, at its best offer that fits `column`; a removed
+    /// column renders `""`.
+    fn render(&self, column: Column, row: usize) -> String {
+        match column {
+            Column::Shown { width } => {
+                let offers = &self.offers[row];
+                offers.cell.do_shorten(offers.within(width).len())
             }
             Column::Removed => String::new(),
         }
     }
 }
 
-fn widest(cells: &[Cell]) -> usize {
-    cells.iter().map(|cell| cell.0.length).max().unwrap_or(0)
+/// How one column is laid out: shown at a width, or removed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Column {
+    Shown { width: usize },
+    Removed,
 }
 
-fn shorten_columns<'a, const N: usize>(
-    config: &ColumnSizingConfig<N>,
-    mut columns: Vec<Column<'a>>,
-) -> Vec<Column<'a>> {
-    for _ in 0..config.max_depth {
-        if config.fitted_width(columns.iter().map(Column::width)) <= config.terminal_width {
-            break;
-        }
-        match least_losing_step(config, &columns) {
-            Some(step) => columns[step.column] = step.next,
-            None => break,
-        }
-    }
-    columns
-}
-
-/// One step of the search: one column taking its next shortening, or
-/// being removed.
-struct Step<'a> {
-    column: usize,
-    next: Column<'a>,
-    score: Score,
-    /// The fitted width of the row after the step.
-    fitted_width: usize,
-}
-
-impl<'a> Step<'a> {
-    fn new<const N: usize>(
-        config: &ColumnSizingConfig<N>,
-        columns: &[Column<'a>],
-        column: usize,
-        next: Column<'a>,
-        score: Score,
-    ) -> Self {
-        let mut widths: Vec<usize> = columns.iter().map(Column::width).collect();
-        widths[column] = next.width();
-        Self {
-            column,
-            next,
-            score,
-            fitted_width: config.fitted_width(widths.into_iter()),
+impl Column {
+    fn width(&self) -> usize {
+        match self {
+            Column::Shown { width } => *width,
+            Column::Removed => 0,
         }
     }
 }
 
-/// The step, among every column that has one, that loses least: the one
-/// with the highest score, then the widest fitted width, then the lowest
-/// column index. `None` when no column has a step.
-fn least_losing_step<'a, const N: usize>(
+fn layout_at(columns: &[Cells], level: usize) -> Vec<Column> {
+    let level = Level::at(level);
+    columns.iter().map(|cells| cells.at(level)).collect()
+}
+
+/// The layout at the highest level that fits, or, when none does, the
+/// narrowest. Between that level and the one above it, which doesn't
+/// fit, each column changes at most once; those changes are taken from
+/// the level above, one at a time, until the row fits, the one leaving
+/// the widest row first, then the lowest column index.
+fn shorten_columns<const N: usize>(
     config: &ColumnSizingConfig<N>,
-    columns: &[Column<'a>],
-) -> Option<Step<'a>> {
-    (0..N)
-        .filter_map(|column| step(config, columns, column))
-        .max_by_key(|step| {
+    columns: &[Cells],
+) -> Vec<Column> {
+    let top = layout_at(columns, Level::TOP);
+    if config.fits(&top) {
+        return top;
+    }
+    let bottom = layout_at(columns, 0);
+    if !config.fits(&bottom) {
+        return bottom;
+    }
+    let above = partition_point(1..Level::TOP, |level| {
+        config.fits(&layout_at(columns, level))
+    });
+    let fitting = layout_at(columns, above - 1);
+    let mut layout = layout_at(columns, above);
+    let mut changes: Vec<usize> = (0..columns.len())
+        .filter(|&column| layout[column] != fitting[column])
+        .collect();
+    while !config.fits(&layout) {
+        let widest = changes.iter().enumerate().max_by_key(|&(_, &column)| {
+            let mut changed = layout.clone();
+            changed[column] = fitting[column];
             (
-                step.score,
-                step.fitted_width,
-                std::cmp::Reverse(step.column),
+                config.fitted_width(changed.iter().map(Column::width)),
+                std::cmp::Reverse(column),
             )
-        })
-}
-
-/// The step of `column`: removal when its policy refuses its next
-/// shortening, else that shortening. A removal scores the policy's
-/// threshold: removing gives the column up at that quality, so a column
-/// is removed rather than another being shortened below the threshold.
-///
-/// A shortening never leaves a column 0 wide: only removal empties a
-/// column, so a column that is never removed stays at least one
-/// character wide. `None` when the column is removed already, or neither
-/// shortens nor is removed.
-fn step<'a, const N: usize>(
-    config: &ColumnSizingConfig<N>,
-    columns: &[Column<'a>],
-    column: usize,
-) -> Option<Step<'a>> {
-    let Column::Shown(cells) = &columns[column] else {
-        return None;
-    };
-    let shortening = shorten_widest(cells);
-    let offer = shortening.as_ref().map(|(_, score)| *score);
-    match config.column_removal_policies[column].removal_instead_of(offer) {
-        Some(score) => Some(Step::new(config, columns, column, Column::Removed, score)),
-        None => shortening
-            .filter(|(next, _)| widest(next) > 0)
-            .map(|(next, score)| Step::new(config, columns, column, Column::Shown(next), score)),
+        });
+        let Some((change, &column)) = widest else {
+            break;
+        };
+        layout[column] = fitting[column];
+        changes.swap_remove(change);
     }
-}
-
-/// `cells` with the widest ones at their next shortening, and the lowest
-/// score among those shortened. `None` when that leaves them as wide as
-/// before.
-fn shorten_widest<'a>(cells: &[Cell<'a>]) -> Option<(Vec<Cell<'a>>, Score)> {
-    let width = widest(cells);
-    let mut next = cells.to_vec();
-    let score = next
-        .iter_mut()
-        .filter(|cell| cell.0.length >= width)
-        .filter_map(|cell| {
-            let shortened = cell.1.next_shorten_worse_than(cell.0.score)?;
-            cell.0 = shortened;
-            Some(shortened.score)
-        })
-        .min()?;
-    (widest(&next) < width).then_some((next, score))
+    layout
 }
 
 /// Shortens the cells of `rows` until each row fits `terminal_width`.
+///
+/// It finds the highest score that every cell can keep with the row still
+/// fitting, and shortens each column to the widest of its cells at that
+/// score. Columns that would lose the same are shortened one at a time,
+/// the one leaving the widest row first, then the lowest column index,
+/// until the row fits. The search ends by itself, however many characters
+/// must go. Each cell is rendered at its best offer that fits its column,
+/// so a narrow cell in a wide column is not shortened further than the
+/// column needs. Room a removal frees is not handed back to the columns
+/// shortened before it.
 ///
 /// The fitted width counts `gap_size` between each two visible columns,
 /// where a column is visible when its widest cell is above 0. The result
@@ -251,73 +356,154 @@ fn shorten_widest<'a>(cells: &[Cell<'a>]) -> Option<(Vec<Cell<'a>>, Score)> {
 /// that is empty in every row.
 ///
 /// A column with [`RemovalPolicy::BelowScore`] is removed, in every row,
-/// rather than shortened below its threshold; a removed column is `""` in
-/// every row and takes no gap. A column that can't shrink further is
-/// kept. Shortening never empties a column: a column that is not removed
-/// stays at least one character wide.
+/// rather than shortened below its threshold `s`: only once every
+/// column's shortenings that score exactly `s` have been tried, and
+/// before any column is shortened below `s`. Unlike 0.2.0, which tied a
+/// removal at `s` against a shortening at `s` by fitted width, no column
+/// is removed at `s` while another can still shorten at `s`. Columns
+/// removed at the same threshold go one at a time, the one leaving the
+/// widest row first. A removed column is `""` in
+/// every row and takes no gap. A column that can't shrink below its
+/// threshold is kept. Shortening never empties a column: a column that is
+/// not removed stays at least one character wide.
 ///
-/// When no shortening fits, it returns the narrowest result it found,
-/// which may be wider than `terminal_width`.
+/// When no shortening fits, it returns the narrowest result, which may be
+/// wider than `terminal_width`.
 pub fn resize_columns<const N: usize>(
     config: ColumnSizingConfig<N>,
     rows: &[impl Row<N>],
 ) -> Vec<[String; N]> {
-    let columns = shorten_columns(&config, create_full_size_columns(rows));
-    (0..rows.len())
-        .map(|row| std::array::from_fn(|column| columns[column].render(row)))
-        .collect()
-}
-
-fn create_full_size_columns<const N: usize>(rows: &[impl Row<N>]) -> Vec<Column<'_>> {
-    (0..N)
-        .map(|column| {
-            Column::Shown(
+    let columns: Vec<Cells> = config
+        .column_removal_policies
+        .iter()
+        .enumerate()
+        .map(|(column, policy)| {
+            Cells::new(
                 rows.iter()
-                    .map(|row| (row.get_cell(column).unshortened(), row.get_cell(column)))
+                    .map(|row| Offers::new(row.get_cell(column)))
                     .collect(),
+                *policy,
             )
         })
+        .collect();
+    let layout = shorten_columns(&config, &columns);
+    (0..rows.len())
+        .map(|row| std::array::from_fn(|column| columns[column].render(layout[column], row)))
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    mod removal_instead_of {
+    mod removed_below {
         use super::*;
 
-        const THRESHOLD: RemovalPolicy = RemovalPolicy::BelowScore(Score::INFORMATIVE);
+        fn level(basis_points: u16, phase: Phase) -> Level {
+            Level {
+                score: Score::from_basis_points(basis_points),
+                phase,
+            }
+        }
 
         #[test]
-        fn never_keeps_a_column_whatever_its_offer() {
+        fn never_is_never_removed() {
+            assert_eq!(None, RemovalPolicy::Never.removed_below());
+        }
+
+        #[test]
+        fn below_score_is_removed_below_its_shortenings_at_the_threshold() {
             assert_eq!(
-                None,
-                RemovalPolicy::Never.removal_instead_of(Some(Score::USELESS))
+                Some(level(6000, Phase::Shortening)),
+                RemovalPolicy::BelowScore(Score::INFORMATIVE).removed_below()
             );
-            assert_eq!(None, RemovalPolicy::Never.removal_instead_of(None));
         }
 
         #[test]
-        fn below_score_removes_at_the_threshold_when_the_offer_scores_below_it() {
+        fn removal_comes_after_the_shortenings_at_its_score() {
+            assert!(level(6000, Phase::Removing) < level(6000, Phase::Shortening));
+        }
+
+        #[test]
+        fn removal_comes_before_any_shortening_below_its_score() {
+            assert!(level(5999, Phase::Shortening) < level(6000, Phase::Removing));
+        }
+
+        #[test]
+        fn levels_index_from_the_lowest_to_the_top() {
+            assert_eq!(level(0, Phase::Removing), Level::at(0));
+            assert_eq!(level(10_000, Phase::Shortening), Level::at(Level::TOP));
+            assert!((1..=Level::TOP).all(|index| Level::at(index - 1) < Level::at(index)));
+        }
+    }
+
+    mod offers {
+        use super::*;
+        use crate::Shorten;
+        use crate::shortener::FreeText;
+
+        struct Text(&'static str);
+        impl AsRef<str> for Text {
+            fn as_ref(&self) -> &str {
+                self.0
+            }
+        }
+        impl Shorten for Text {
+            type Algorithm = FreeText;
+        }
+
+        /// Offers one character fewer at the score asked for, which is not
+        /// below it, and an empty result below that.
+        struct ContractBreaker(&'static str);
+        impl ShortenAny for ContractBreaker {
+            fn next_shorten_worse_than(&self, score: Score) -> Option<ShortenResult> {
+                match score {
+                    Score::PERFECT => Some(ShortenResult::new(self.0.len() - 1, score)),
+                    _ => Some(ShortenResult::new(0, Score::USELESS)),
+                }
+            }
+            fn unshortened(&self) -> ShortenResult {
+                ShortenResult::new(self.0.len(), Score::PERFECT)
+            }
+            fn do_shorten(&self, to_length: usize) -> String {
+                self.0[..to_length].to_owned()
+            }
+        }
+
+        #[test]
+        fn at_or_above_is_the_lowest_scoring_offer_keeping_the_score() {
+            // "hello world" keeps 7/11 = 0.6363 at 7 characters, 6/11 at 6.
+            let text = Text("hello world");
+            assert_eq!(7, Offers::new(&text).at_or_above(Score::INFORMATIVE).len());
+        }
+
+        #[test]
+        fn at_or_above_perfect_is_unshortened() {
+            let text = Text("hello");
             assert_eq!(
-                Some(Score::INFORMATIVE),
-                THRESHOLD.removal_instead_of(Some(Score::BASIC))
+                Shorten::unshortened(&text),
+                Offers::new(&text).at_or_above(Score::PERFECT)
             );
         }
 
         #[test]
-        fn below_score_keeps_a_column_whose_offer_scores_the_threshold() {
-            assert_eq!(None, THRESHOLD.removal_instead_of(Some(Score::INFORMATIVE)));
+        fn within_is_the_best_offer_that_fits() {
+            let text = Text("hello world");
+            assert_eq!(7, Offers::new(&text).within(7).len());
+            assert_eq!(11, Offers::new(&text).within(20).len());
         }
 
         #[test]
-        fn below_score_keeps_a_column_whose_offer_scores_above_the_threshold() {
-            assert_eq!(None, THRESHOLD.removal_instead_of(Some(Score::SUBSTANTIAL)));
+        fn within_too_narrow_is_unshortened() {
+            let text = Text("hello");
+            assert_eq!(Shorten::unshortened(&text), Offers::new(&text).within(0));
         }
 
         #[test]
-        fn below_score_keeps_a_column_that_cannot_shrink_further() {
-            assert_eq!(None, THRESHOLD.removal_instead_of(None));
+        fn offers_that_break_the_contract_count_as_none() {
+            let breaker = ContractBreaker("hello");
+            let offers = Offers::new(&breaker);
+            assert_eq!(breaker.unshortened(), offers.at_or_above(Score::USELESS));
+            assert_eq!(breaker.unshortened(), offers.within(4));
         }
     }
 
@@ -387,17 +573,18 @@ mod tests {
                 text: &T,
                 score: Score,
             ) -> Option<ShortenResult> {
-                let char_count = text.as_ref().chars().count(); // Fixed: use chars().count() instead of len()
-                let score_f32: f32 = score.into(); // Use the proper conversion
-                let new_len = (score_f32 * (char_count as f32)).trunc() as usize - 1;
-                if new_len > 0 && new_len < char_count {
-                    Some(ShortenResult {
-                        length: new_len,
-                        score: (((new_len * 2) as f32) / (char_count as f32)).into(),
+                // Each character lost costs twice FreeText's: `len` of
+                // `L` scores 2·len/L − 1, and the best offer strictly
+                // below `score` is returned.
+                let char_count = text.as_ref().chars().count();
+                (1..char_count)
+                    .rev()
+                    .map(|len| {
+                        let perfect = Score::PERFECT.as_basis_points() as usize;
+                        let points = (2 * len * perfect / char_count).saturating_sub(perfect);
+                        ShortenResult::new(len, Score::from_basis_points(points as u16))
                     })
-                } else {
-                    None
-                }
+                    .find(|result| result.score() < score)
             }
 
             fn do_shorten<T: AsRef<str>>(text: &T, new_len: usize) -> String {
@@ -530,14 +717,12 @@ mod tests {
                     EllipsisText("Silverhaze (DJ MARIA. Remix)".to_owned()), // 27 chars
                 );
                 // Total content = 22 + 28 = 50, plus gap = 51. Fit into 30 cols.
-                // Use enough depth to converge (need to remove ~21 chars in steps).
                 let gap = 1;
                 let resized = resize_columns(
                     ColumnSizingConfigBuilder::new()
                         .removal_policies([RemovalPolicy::Never, RemovalPolicy::Never])
                         .terminal_width(30)
                         .gap_size(gap)
-                        .max_depth(50)
                         .build(),
                     &[row],
                 );
@@ -605,10 +790,20 @@ mod tests {
                     ColumnSizingConfigBuilder::new()
                         .gap_size(gap_size)
                         .terminal_width(terminal_width)
-                        .max_depth(50)
                         .build(),
                     rows,
                 )
+            }
+
+            #[test]
+            fn a_narrow_cell_is_not_shortened_beyond_its_column_width() {
+                // The column is 6 wide at 6/10; "abcde" fits 6 unshortened,
+                // though 3/5 would keep that score too.
+                let rows = [["abcdefghij".to_owned()], ["abcde".to_owned()]];
+                assert_eq!(
+                    vec![["abcdef".to_owned()], ["abcde".to_owned()]],
+                    resize(1, 6, &rows)
+                );
             }
 
             #[test]
@@ -700,7 +895,6 @@ mod tests {
                         .removal_policies(policies)
                         .gap_size(1)
                         .terminal_width(terminal_width)
-                        .max_depth(50)
                         .build(),
                     rows,
                 )
@@ -744,8 +938,8 @@ mod tests {
 
             #[test]
             fn a_column_is_removed_rather_than_another_shortened_below_its_threshold() {
-                // "abcd" would drop to 3/4, below SUBSTANTIAL; removing "abc",
-                // whose next shortening is 2/3, scores SUBSTANTIAL.
+                // "abcd" would drop to 3/4, below SUBSTANTIAL; "abc" keeps
+                // SUBSTANTIAL only unshortened, so it is removed instead.
                 assert_eq!(
                     vec![row(["abcd", ""])],
                     resize(
@@ -761,8 +955,8 @@ mod tests {
 
             #[test]
             fn another_column_is_shortened_rather_than_one_removed_above_its_threshold() {
-                // "abcdefghij" drops to 9/10, above SUBSTANTIAL, where
-                // removing "abc" scores.
+                // "abcdefghij" drops to 9/10, above SUBSTANTIAL, below which
+                // "abc" is removed.
                 assert_eq!(
                     vec![row(["abcdefghi", "abc"])],
                     resize(
@@ -778,27 +972,35 @@ mod tests {
 
             #[test]
             fn a_column_is_shortened_down_to_its_threshold_before_removal() {
-                // "hello world" takes 10/11 and 8/11, both above INFORMATIVE;
-                // its next, 6/11, is below, so it is removed. "a" can't
-                // shorten without emptying.
-                let resized = resize(
-                    [
-                        RemovalPolicy::BelowScore(Score::INFORMATIVE),
-                        RemovalPolicy::Never,
-                    ],
-                    8 + 1 + 1,
-                    &[row(["hello world", "a"])],
-                );
-                assert_eq!(vec![row(["hello wo", "a"])], resized);
-                assert_eq!(
-                    vec![row(["", "a"])],
+                // "hello world" steps one character at a time: 10/11 down to
+                // 7/11 are all above INFORMATIVE, so it shortens to 7 before
+                // its next, 6/11, would be below it; narrower than that, it
+                // is removed. "a" can't shorten without emptying.
+                let resize_to = |terminal_width| {
                     resize(
                         [
                             RemovalPolicy::BelowScore(Score::INFORMATIVE),
                             RemovalPolicy::Never,
                         ],
-                        8 + 1 + 1 - 1,
+                        terminal_width,
                         &[row(["hello world", "a"])],
+                    )
+                };
+                assert_eq!(vec![row(["hello wo", "a"])], resize_to(8 + 1 + 1));
+                assert_eq!(vec![row(["hello w", "a"])], resize_to(7 + 1 + 1));
+                assert_eq!(vec![row(["", "a"])], resize_to(7 + 1 + 1 - 1));
+            }
+
+            #[test]
+            fn a_column_is_kept_when_an_offer_at_its_threshold_fits() {
+                // 7/11 keeps INFORMATIVE, so "hello world" is shortened to
+                // 7 rather than removed.
+                assert_eq!(
+                    vec![["hello w".to_owned()]],
+                    resize(
+                        [RemovalPolicy::BelowScore(Score::INFORMATIVE)],
+                        7,
+                        &[["hello world".to_owned()]],
                     )
                 );
             }
@@ -821,13 +1023,12 @@ mod tests {
                 ColumnSizingConfigBuilder::new()
                     .removal_policies([RemovalPolicy::Never])
                     .terminal_width(8)
-                    .max_depth(50)
                     .build(),
                 &[PathRow(PathColumn::new("/aaaa/bbbb/cccc"))],
             );
 
-            // Offers run 14, 12, 11, 9, 8; balancing 15 down to 8 shrinks
-            // a, b, c to 3, then to 2, then a to 1.
+            // The longest offer that fits is 8; balancing 15 down to 8
+            // shrinks a, b, c to 3, then to 2, then a to 1.
             assert_eq!(vec![["/a/bb/cc".to_owned()]], resized);
         }
 
@@ -840,7 +1041,6 @@ mod tests {
                 ColumnSizingConfigBuilder::new()
                     .removal_policies([RemovalPolicy::Never])
                     .terminal_width(7)
-                    .max_depth(50)
                     .build(),
                 &[PathRow(PathColumn::new("a/b/c/ddddddddd"))],
             );
@@ -857,7 +1057,6 @@ mod tests {
                 ColumnSizingConfigBuilder::new()
                     .removal_policies([policy])
                     .terminal_width(terminal_width)
-                    .max_depth(50)
                     .build(),
                 &[PathRow(PathColumn::new(path))],
             )
@@ -865,7 +1064,8 @@ mod tests {
 
         #[test]
         fn a_removed_path_is_empty_not_its_minimum() {
-            // Offers run 14, 12, then 11, which scores below SUBSTANTIAL.
+            // Not even the 6-char minimum fits 3, so the path is removed
+            // rather than shortened below SUBSTANTIAL.
             assert_eq!(
                 vec![[String::new()]],
                 resize_path(
@@ -920,6 +1120,211 @@ mod tests {
                 ]],
                 resized
             );
+        }
+
+        const LONG_PATH: &str =
+            "/home/user/projects/corsett/.claude/worktrees/agent-1/src/shortener";
+
+        #[test]
+        fn a_long_path_fits_width_40_with_the_defaults() {
+            assert!(LONG_PATH.chars().count() > 60);
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new().terminal_width(40).build(),
+                &[PathRow(PathColumn::new(LONG_PATH))],
+            );
+
+            assert_eq!(
+                vec![["/ho/us/proj/cors/.cla/workt/agen/s/short".to_owned()]],
+                resized
+            );
+        }
+
+        struct PathAndTitle(PathColumn, Title);
+        impl Row<2> for PathAndTitle {
+            fn get_cell(&self, index: usize) -> &dyn ShortenAny {
+                match index {
+                    0 => &self.0,
+                    _ => &self.1,
+                }
+            }
+        }
+
+        struct Title(&'static str);
+        impl AsRef<str> for Title {
+            fn as_ref(&self) -> &str {
+                self.0
+            }
+        }
+        impl crate::Shorten for Title {
+            type Algorithm = crate::shortener::RightEllipsis<'…', crate::shortener::FreeText>;
+        }
+
+        #[test]
+        fn a_long_path_and_a_title_fit_width_40_together() {
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new().terminal_width(40).build(),
+                &[PathAndTitle(
+                    PathColumn::new(LONG_PATH),
+                    Title("Shortens text and fits rows into terminal columns"),
+                )],
+            );
+
+            assert_eq!(
+                vec![[
+                    "/h/u/pr/c/./wo/ag/s/sh".to_owned(),
+                    "Shortens text an…".to_owned()
+                ]],
+                resized
+            );
+        }
+
+        #[test]
+        #[allow(deprecated)]
+        fn max_depth_changes_nothing() {
+            let resize = |config: ColumnSizingConfigBuilder<1>| {
+                resize_columns(
+                    config.terminal_width(40).build(),
+                    &[PathRow(PathColumn::new(LONG_PATH))],
+                )
+            };
+            assert_eq!(
+                resize(ColumnSizingConfigBuilder::new()),
+                resize(ColumnSizingConfigBuilder::new().max_depth(1))
+            );
+        }
+    }
+
+    mod calls {
+        use super::*;
+        use crate::shortener::FreeText;
+        use crate::{Shorten, ShortenAlgorithm};
+
+        /// FreeText that counts how often it is asked for an offer.
+        struct Counting {
+            text: String,
+            calls: std::cell::Cell<usize>,
+        }
+
+        impl Counting {
+            fn new(len: usize) -> Self {
+                Self {
+                    text: "x".repeat(len),
+                    calls: std::cell::Cell::new(0),
+                }
+            }
+        }
+
+        impl ShortenAny for Counting {
+            fn next_shorten_worse_than(&self, score: Score) -> Option<ShortenResult> {
+                self.calls.set(self.calls.get() + 1);
+                FreeText::next_shorten_worse_than(&self.text, score)
+            }
+
+            fn unshortened(&self) -> ShortenResult {
+                Shorten::unshortened(&self.text)
+            }
+
+            fn do_shorten(&self, to_length: usize) -> String {
+                FreeText::do_shorten(&self.text, to_length)
+            }
+        }
+
+        struct CountingRow(Counting);
+        impl Row<1> for CountingRow {
+            fn get_cell(&self, _index: usize) -> &dyn ShortenAny {
+                &self.0
+            }
+        }
+
+        fn calls_to_fit_40(len: usize) -> usize {
+            let rows = [CountingRow(Counting::new(len))];
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new().terminal_width(40).build(),
+                &rows,
+            );
+            assert!(resized[0][0].chars().count() <= 40);
+            rows[0].0.calls.get()
+        }
+
+        #[test]
+        fn a_100_char_cell_fits_40_in_few_calls() {
+            let calls = calls_to_fit_40(100);
+            assert!(calls <= 450, "{calls} calls");
+        }
+
+        #[test]
+        fn a_10000_char_cell_fits_40_in_few_calls() {
+            let calls = calls_to_fit_40(10_000);
+            assert!(calls <= 450, "{calls} calls");
+        }
+    }
+
+    mod tie_pass {
+        use super::*;
+
+        /// Text whose only shortening is to `len` at `score`.
+        struct OneOffer {
+            text: &'static str,
+            offer: ShortenResult,
+        }
+
+        impl ShortenAny for OneOffer {
+            fn next_shorten_worse_than(&self, score: Score) -> Option<ShortenResult> {
+                Some(self.offer).filter(|offer| offer.score() < score)
+            }
+            fn unshortened(&self) -> ShortenResult {
+                ShortenResult::new(self.text.chars().count(), Score::PERFECT)
+            }
+            fn do_shorten(&self, to_length: usize) -> String {
+                self.text.chars().take(to_length).collect()
+            }
+        }
+
+        struct TwoOffers([OneOffer; 2]);
+        impl Row<2> for TwoOffers {
+            fn get_cell(&self, index: usize) -> &dyn ShortenAny {
+                &self.0[index]
+            }
+        }
+
+        #[test]
+        fn the_change_leaving_the_widest_row_goes_first_whatever_its_index() {
+            // Both columns shorten to 4 at BASIC: column 0 frees 2
+            // characters, column 1 frees 1. One is enough at 11, so column
+            // 1 goes, though column 0 has the lower index.
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new()
+                    .terminal_width(6 + 1 + 5 - 1)
+                    .build(),
+                &[TwoOffers([
+                    OneOffer {
+                        text: "aaaaaa",
+                        offer: ShortenResult::new(4, Score::BASIC),
+                    },
+                    OneOffer {
+                        text: "bbbbb",
+                        offer: ShortenResult::new(4, Score::BASIC),
+                    },
+                ])],
+            );
+            assert_eq!(vec![["aaaaaa".to_owned(), "bbbb".to_owned()]], resized);
+        }
+
+        #[test]
+        fn of_two_columns_removed_at_one_threshold_the_narrower_goes_first() {
+            // Both are removed below PERFECT; removing "abc" leaves the
+            // wider row, and that fits, though it has the higher index.
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new()
+                    .removal_policies([
+                        RemovalPolicy::BelowScore(Score::PERFECT),
+                        RemovalPolicy::BelowScore(Score::PERFECT),
+                    ])
+                    .terminal_width(6 + 1 + 3 - 1)
+                    .build(),
+                &[["abcdef".to_owned(), "abc".to_owned()]],
+            );
+            assert_eq!(vec![["abcdef".to_owned(), String::new()]], resized);
         }
     }
 }
