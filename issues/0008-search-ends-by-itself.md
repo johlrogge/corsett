@@ -1,5 +1,5 @@
 ---
-status: open
+status: doing
 ---
 
 # resize_columns searches until the row fits, by default
