@@ -4,7 +4,7 @@ All notable changes to corsett are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and corsett
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-25
 
 ### Changed
 
@@ -132,5 +132,6 @@ The first release.
   goes below one character per non-empty segment.
 - Fix: path columns shrank by only one character in `resize_columns`.
 
+[0.3.0]: https://github.com/johlrogge/corsett/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/johlrogge/corsett/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/johlrogge/corsett/releases/tag/v0.1.0
