@@ -4,6 +4,26 @@ All notable changes to corsett are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and corsett
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `ShortenAlgorithm::next_shorten_worse_than` documents its contract: it
+  returns the best result scoring strictly below `score`, takes any score
+  from 0 to 10000, and is monotone: a higher `score` never gives a
+  lower-scoring result, and a longer result never scores lower. This is a
+  stricter rule for third-party algorithms.
+
+### Fixed
+
+- `WithIcon` returns `None` at `Score::USELESS`: its icon scores USELESS,
+  which is not below it.
+- `WithIcon` offers its icon at every score above USELESS when the wrapped
+  algorithm has nothing above the threshold; before, it offered the icon
+  at or below the threshold but nothing above it.
+- `WithIcon` offers no icon for text of one character or less, where the
+  icon would not shorten it.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

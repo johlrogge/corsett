@@ -43,3 +43,97 @@ mod tests {
         assert_eq!(None, result);
     }
 }
+
+/// The `next_shorten_worse_than` contract, checked for every built-in over
+/// every score from 0 to 10000.
+#[cfg(test)]
+mod contract {
+    use super::*;
+
+    const LONG: &str = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do \
+                        eiusmod tempor incididunt ut labore et dolore magna aliqua";
+
+    const TEXTS: [&str; 5] = [
+        "",
+        "a",
+        "short",
+        "/home/someone/projects/corsett/src/lib",
+        LONG,
+    ];
+
+    /// Asserts the contract of `A` on every sample text.
+    fn assert_contract<A: ShortenAlgorithm>() {
+        for text in TEXTS {
+            let results: Vec<Option<ShortenResult>> = (0..=Score::PERFECT.as_basis_points())
+                .map(|t| A::next_shorten_worse_than(&text, Score::from_basis_points(t)))
+                .collect();
+
+            for (t, result) in results.iter().enumerate() {
+                if let Some(result) = result {
+                    assert!(
+                        usize::from(result.score().as_basis_points()) < t,
+                        "{text:?} at {t}: {result:?} does not score below it"
+                    );
+                }
+            }
+
+            for (t, pair) in results.windows(2).enumerate() {
+                let lower = pair[0].map(|r| r.score());
+                let higher = pair[1].map(|r| r.score());
+                assert!(
+                    higher >= lower,
+                    "{text:?}: {:?} at {} scores below {:?} at {t}",
+                    pair[1],
+                    t + 1,
+                    pair[0]
+                );
+            }
+
+            let mut results: Vec<ShortenResult> = results.into_iter().flatten().collect();
+            results.sort_by_key(|r| r.score());
+            let mut longest_lower: Option<ShortenResult> = None;
+            for group in results.chunk_by(|a, b| a.score() == b.score()) {
+                for result in group {
+                    assert!(
+                        longest_lower.is_none_or(|lower| result.len() >= lower.len()),
+                        "{text:?}: {result:?} is shorter than {longest_lower:?}, which scores lower"
+                    );
+                }
+                longest_lower = longest_lower
+                    .into_iter()
+                    .chain(group.iter().copied())
+                    .max_by_key(|r| r.len());
+            }
+        }
+    }
+
+    #[test]
+    fn free_text() {
+        assert_contract::<FreeText>();
+    }
+
+    #[test]
+    fn path_shortener() {
+        assert_contract::<PathShortener>();
+    }
+
+    #[test]
+    fn min_length() {
+        assert_contract::<MinLength<FreeText, 3>>();
+    }
+
+    #[test]
+    fn with_icon_over_free_text() {
+        assert_contract::<WithIcon<FreeText, '!', 4000>>();
+    }
+
+    #[test]
+    fn with_icon_over_path_shortener() {
+        assert_contract::<WithIcon<PathShortener, '📁', 6000>>();
+    }
+
+    #[test]
+    fn with_icon_over_min_length() {
+        assert_contract::<WithIcon<MinLength<FreeText, 10>, '!', 2000>>();
+    }
+}

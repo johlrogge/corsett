@@ -14,35 +14,16 @@ pub struct WithIcon<A: ShortenAlgorithm, const ICON: char, const THRESHOLD: u16>
 impl<A: ShortenAlgorithm, const ICON: char, const THRESHOLD: u16> ShortenAlgorithm
     for WithIcon<A, ICON, THRESHOLD>
 {
+    /// The underlying result while it scores above `THRESHOLD`, else the
+    /// icon. The icon scores USELESS, so it is offered only above that, and
+    /// only for text longer than the icon.
     fn next_shorten_worse_than<T: AsRef<str>>(text: &T, score: Score) -> Option<ShortenResult> {
-        // First, try the underlying algorithm
+        let threshold = Score::from_basis_points(THRESHOLD);
+        let icon = ShortenResult::new(1, Score::USELESS);
+        let icon_shortens = text.as_ref().chars().nth(icon.len()).is_some();
         match A::next_shorten_worse_than(text, score) {
-            Some(result) => {
-                // Check if this result would be at or below our threshold
-                let threshold_score = Score::from_basis_points(THRESHOLD);
-
-                // If the result's score is at or below threshold, return icon only
-                if !result.score().is_better_than(&threshold_score) {
-                    // Return a result that's just the icon (1 character)
-                    Some(ShortenResult::new(1, Score::USELESS))
-                } else {
-                    Some(result)
-                }
-            }
-            None => {
-                // The underlying algorithm can't shorten at this score
-                // But we might still be able to return the icon if the requested
-                // score is at or below our threshold
-                let threshold_score = Score::from_basis_points(THRESHOLD);
-
-                if !score.is_better_than(&threshold_score) {
-                    // The requested score is at or below threshold, return icon
-                    Some(ShortenResult::new(1, Score::USELESS))
-                } else {
-                    // Can't shorten to meet the requested score
-                    None
-                }
-            }
+            Some(result) if result.score().is_better_than(&threshold) => Some(result),
+            _ => (icon_shortens && icon.score() < score).then_some(icon),
         }
     }
 
@@ -177,11 +158,23 @@ mod with_icon_tests {
         let shortened4 = GitIcon::do_shorten(&text, 1);
         assert_eq!(shortened4, "!");
 
-        // Currently at USELESS (0.0), can still return icon
+        // Currently at USELESS (0.0), the icon is no worse, so nothing is
         let result5 = GitIcon::next_shorten_worse_than(&text, Score::USELESS);
-        assert!(result5.is_some());
-        assert_eq!(result5.unwrap().len(), 1);
-        let shortened5 = GitIcon::do_shorten(&text, 1);
-        assert_eq!(shortened5, "!");
+        assert_eq!(result5, None);
+    }
+
+    #[test]
+    fn offers_the_icon_above_the_threshold_when_the_inner_has_nothing() {
+        type IconAboveMin = WithIcon<crate::shortener::MinLength<FreeText, 30>, '!', 4000>;
+        let text = "has uncommitted changes";
+        let result = IconAboveMin::next_shorten_worse_than(&text, Score::PERFECT);
+        assert_eq!(result, Some(ShortenResult::new(1, Score::USELESS)));
+    }
+
+    #[test]
+    fn offers_no_icon_for_text_no_longer_than_the_icon() {
+        for text in ["", "a"] {
+            assert_eq!(GitIcon::next_shorten_worse_than(&text, Score::BASIC), None);
+        }
     }
 }
