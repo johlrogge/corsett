@@ -1,6 +1,6 @@
 [package]
 name = "corsett"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 description = "Shortens text and fits rows into terminal columns"
 license = "MIT OR Apache-2.0"

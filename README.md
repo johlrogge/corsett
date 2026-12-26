@@ -103,7 +103,7 @@ corsett is released as git tags on GitHub:
 
 ```toml
 [dependencies]
-corsett = { git = "https://github.com/johlrogge/corsett", tag = "v0.4.0" }
+corsett = { git = "https://github.com/johlrogge/corsett", tag = "v0.5.0" }
 ```
 
 What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
