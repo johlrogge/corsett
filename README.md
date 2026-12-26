@@ -23,8 +23,9 @@ corsett does two things:
   fitting the width, however many characters must go.
   A column with `RemovalPolicy::BelowScore(s)` is removed, in every row,
   rather than shortened below `s`: a removed column is `""` and takes no
-  gap. The room a removal frees is not yet handed back to the columns
-  shortened before it. A column that can't shrink further is kept, and shortening never
+  gap. Once removals are decided, the shown columns are searched again
+  with them fixed, and the room the removals free goes back evenly by
+  score. A column that can't shrink further is kept, and shortening never
   empties a column. When nothing fits, it returns the narrowest result it
   found, which may be wider than the width.
 
