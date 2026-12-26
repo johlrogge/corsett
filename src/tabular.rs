@@ -308,13 +308,71 @@ fn layout_at(columns: &[Cells], level: usize) -> Vec<Column> {
     columns.iter().map(|cells| cells.at(level)).collect()
 }
 
+/// Every set of `size` of the numbers below `count`, each as an ascending
+/// list, in lexicographic order.
+fn subsets(count: usize, size: usize) -> impl Iterator<Item = Vec<usize>> {
+    let mut next = (size <= count).then(|| (0..size).collect::<Vec<_>>());
+    std::iter::from_fn(move || {
+        let current = next.take()?;
+        next = (0..size)
+            .rev()
+            .find(|&position| current[position] < count - size + position)
+            .map(|position| {
+                let mut advanced = current.clone();
+                advanced[position] += 1;
+                for later in position + 1..size {
+                    advanced[later] = advanced[later - 1] + 1;
+                }
+                advanced
+            });
+        Some(current)
+    })
+}
+
+/// `above` with the fewest of its columns that differ from `fitting` taken
+/// from `fitting` so the row fits. Among sets of that size, the one leaving
+/// the widest row, so the least room is wasted; then the lowest column
+/// indexes, comparing the sorted index lists lexicographically.
+///
+/// The sets are tried by increasing size, stopping at the first size with
+/// one that fits. Taking every change gives `fitting`, so when `fitting`
+/// fits, a set is always found; when it doesn't, `fitting` is returned.
+/// With `m` differing columns, `m` at most `N`, that costs up to `2^m`
+/// fitted-width checks and no calls for offers, so the cost does not
+/// depend on how many characters are cut.
+fn fewest_changes<const N: usize>(
+    config: &ColumnSizingConfig<N>,
+    above: Vec<Column>,
+    fitting: &[Column],
+) -> Vec<Column> {
+    let changes: Vec<usize> = (0..above.len())
+        .filter(|&column| above[column] != fitting[column])
+        .collect();
+    let changed = |set: Vec<usize>| {
+        let mut layout = above.clone();
+        for position in set {
+            layout[changes[position]] = fitting[changes[position]];
+        }
+        layout
+    };
+    (0..=changes.len())
+        .find_map(|size| {
+            subsets(changes.len(), size)
+                .map(changed)
+                .filter(|layout| config.fits(layout))
+                .min_by_key(|layout| {
+                    std::cmp::Reverse(config.fitted_width(layout.iter().map(Column::width)))
+                })
+        })
+        .unwrap_or_else(|| fitting.to_vec())
+}
+
 /// The layout of `ladder` at the highest level that fits, or, when none
 /// does, the narrowest. `ladder` gives the layout at each level index up
 /// to [`Level::TOP`], and no column's width goes down as the index rises.
 /// Between the level that fits and the one above it, which doesn't, each
-/// column changes at most once; those changes are taken from the level
-/// above, one at a time, until the row fits, the one leaving the widest
-/// row first, then the lowest column index.
+/// column changes at most once; of those changes, the fewest that make the
+/// row fit are taken from the level above, as [`fewest_changes`] picks.
 fn shorten_columns<const N: usize>(
     config: &ColumnSizingConfig<N>,
     ladder: impl Fn(usize) -> Vec<Column>,
@@ -328,27 +386,7 @@ fn shorten_columns<const N: usize>(
         return bottom;
     }
     let above = partition_point(1..Level::TOP, |level| config.fits(&ladder(level)));
-    let fitting = ladder(above - 1);
-    let mut layout = ladder(above);
-    let mut changes: Vec<usize> = (0..layout.len())
-        .filter(|&column| layout[column] != fitting[column])
-        .collect();
-    while !config.fits(&layout) {
-        let widest = changes.iter().enumerate().max_by_key(|&(_, &column)| {
-            let mut changed = layout.clone();
-            changed[column] = fitting[column];
-            (
-                config.fitted_width(changed.iter().map(Column::width)),
-                std::cmp::Reverse(column),
-            )
-        });
-        let Some((change, &column)) = widest else {
-            break;
-        };
-        layout[column] = fitting[column];
-        changes.swap_remove(change);
-    }
-    layout
+    fewest_changes(config, ladder(above), &ladder(above - 1))
 }
 
 /// The first search: the layout of `columns` at their own levels, which
@@ -404,12 +442,18 @@ fn columns_of<'a, const N: usize>(
 ///
 /// It finds the highest score that every cell can keep with the row still
 /// fitting, and shortens each column to the widest of its cells at that
-/// score. Columns that would lose the same are shortened one at a time,
-/// the one leaving the widest row first, then the lowest column index,
-/// until the row fits. The search ends by itself, however many characters
-/// must go. Each cell is rendered at its best offer that fits its column,
-/// so a narrow cell in a wide column is not shortened further than the
-/// column needs. Once removals are decided, the shown columns are
+/// score. Of the columns that would lose the same, it shortens or removes
+/// the fewest that make the row fit; among sets of that size, the one
+/// leaving the widest row, then the one with the lowest column indexes.
+/// Shortenings and removals tie by the same rule. Finding the fewest is
+/// exact, so its cost grows exponentially with the number `m` of columns
+/// that tie at one level: it tries every set of each size until one fits,
+/// up to `2^m` layouts, about `C(m, m/2)` at the worst size alone. That
+/// suits terminal-sized rows of around a dozen columns; 20 tying columns
+/// can mean about 185 000 layouts, and 30 about 155 million.
+/// Otherwise the search ends by itself, however many characters must go. Each cell is rendered at its
+/// best offer that fits its column, so a narrow cell in a wide column is
+/// not shortened further than the column needs. Once removals are decided, the shown columns are
 /// searched again with them fixed, and the room the removals free goes
 /// back evenly by score.
 ///
@@ -424,12 +468,12 @@ fn columns_of<'a, const N: usize>(
 /// column's shortenings that score exactly `s` have been tried, and
 /// before any column is shortened below `s`. Unlike 0.2.0, which tied a
 /// removal at `s` against a shortening at `s` by fitted width, no column
-/// is removed at `s` while another can still shorten at `s`. Columns
-/// removed at the same threshold go one at a time, the one leaving the
-/// widest row first. A removed column is `""` in
-/// every row and takes no gap. A column that can't shrink below its
-/// threshold is kept. Shortening never empties a column: a column that is
-/// not removed stays at least one character wide.
+/// is removed at `s` while another can still shorten at `s`. Of the
+/// columns removed at the same threshold, the fewest that make the row
+/// fit go, by the rule above. A removed column is `""` in every row and
+/// takes no gap. A column that can't shrink below its threshold is kept.
+/// Shortening never empties a column: a column that is not removed stays
+/// at least one character wide.
 ///
 /// When no shortening fits, it returns the narrowest result, which may be
 /// wider than `terminal_width`.
@@ -1513,15 +1557,204 @@ mod tests {
             }
         }
 
-        struct TwoOffers([OneOffer; 2]);
-        impl Row<2> for TwoOffers {
+        struct OneOfferEach<const N: usize>([OneOffer; N]);
+        impl<const N: usize> Row<N> for OneOfferEach<N> {
             fn get_cell(&self, index: usize) -> &dyn ShortenAny {
                 &self.0[index]
             }
         }
 
+        /// `cells` at gap 0 into `terminal_width`; the first column is
+        /// never removed, the others are removed below PERFECT.
+        fn remove_from<const N: usize>(terminal_width: usize, cells: [&str; N]) -> [String; N] {
+            let policies = std::array::from_fn(|column| match column {
+                0 => RemovalPolicy::Never,
+                _ => RemovalPolicy::BelowScore(Score::PERFECT),
+            });
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new()
+                    .removal_policies(policies)
+                    .gap_size(0)
+                    .terminal_width(terminal_width)
+                    .build(),
+                &[cells.map(str::to_owned)],
+            );
+            resized[0].clone()
+        }
+
         #[test]
-        fn the_change_leaving_the_widest_row_goes_first_whatever_its_index() {
+        fn the_fewest_removals_that_fit_are_taken() {
+            // The removals free 2, 2 and 6 against a need of 6: removing
+            // "efghij" alone fits, so "ab" and "cd" stay. The row is then
+            // exactly 5, with nothing to grow back.
+            assert_eq!(
+                ["x", "ab", "cd", ""].map(str::to_owned),
+                remove_from(5, ["x", "ab", "cd", "efghij"])
+            );
+        }
+
+        #[test]
+        fn the_fewest_shortenings_that_fit_are_taken() {
+            // All three shorten to 5 at BASIC, freeing 1, 1 and 5 against a
+            // need of 5: shortening the third alone gives 6 + 1 + 6 + 1 + 5.
+            let offer = |text| OneOffer {
+                text,
+                offer: ShortenResult::new(5, Score::BASIC),
+            };
+            let resized = resize_columns(
+                ColumnSizingConfigBuilder::new().terminal_width(19).build(),
+                &[OneOfferEach([
+                    offer("aaaaaa"),
+                    offer("bbbbbb"),
+                    offer("cccccccccc"),
+                ])],
+            );
+            assert_eq!(
+                vec![["aaaaaa", "bbbbbb", "ccccc"].map(str::to_owned)],
+                resized
+            );
+        }
+
+        #[test]
+        fn of_equally_few_changes_the_widest_row_that_fits_is_taken() {
+            // 14 into 10: removing "abcdef" leaves 8, "abcd" 10, and "abc"
+            // alone, 11, does not fit. So "abcd" goes, though "abcdef" has
+            // the lower index.
+            assert_eq!(
+                ["x", "abcdef", "", "abc"].map(str::to_owned),
+                remove_from(10, ["x", "abcdef", "abcd", "abc"])
+            );
+        }
+
+        #[test]
+        fn of_equal_changes_the_lowest_index_is_taken() {
+            assert_eq!(
+                ["x", "", "cd"].map(str::to_owned),
+                remove_from(3, ["x", "ab", "cd"])
+            );
+        }
+
+        fn shown(widths: &[usize]) -> Vec<Column> {
+            widths
+                .iter()
+                .map(|&width| Column::Shown { width })
+                .collect()
+        }
+
+        #[test]
+        fn the_search_is_exact_where_greedy_is_not() {
+            // The changes free 2, 6, 6 and 11 against a need of 12. Taking
+            // the largest first gives {11, 2}, 43 wide; smallest first takes
+            // three. {6, 6} is two changes and fills all 44.
+            let config = ColumnSizingConfigBuilder::<4>::new()
+                .gap_size(0)
+                .terminal_width(44)
+                .build();
+            assert_eq!(
+                shown(&[12, 6, 6, 20]),
+                fewest_changes(&config, shown(&[12, 12, 12, 20]), &shown(&[10, 6, 6, 9]))
+            );
+        }
+
+        /// The best layout by trying every set of changes: the fewest
+        /// changed columns, then the widest row, then the lowest indexes.
+        fn brute_force<const N: usize>(
+            config: &ColumnSizingConfig<N>,
+            above: &[Column],
+            fitting: &[Column],
+        ) -> Vec<Column> {
+            let changes: Vec<usize> = (0..above.len())
+                .filter(|&column| above[column] != fitting[column])
+                .collect();
+            (0..1usize << changes.len())
+                .map(|mask| {
+                    let set: Vec<usize> = (0..changes.len())
+                        .filter(|bit| mask & (1 << bit) != 0)
+                        .map(|bit| changes[bit])
+                        .collect();
+                    let mut layout = above.to_vec();
+                    for &column in &set {
+                        layout[column] = fitting[column];
+                    }
+                    (set, layout)
+                })
+                .filter(|(_, layout)| config.fits(layout))
+                .min_by_key(|(set, layout)| {
+                    (
+                        set.len(),
+                        std::cmp::Reverse(config.fitted_width(layout.iter().map(Column::width))),
+                        set.clone(),
+                    )
+                })
+                .map(|(_, layout)| layout)
+                .unwrap()
+        }
+
+        #[test]
+        fn the_search_agrees_with_trying_every_set() {
+            // A fixed linear congruential sequence makes small layouts,
+            // with removals and gaps, at every width they can be fitted
+            // to, up to the one where `above` already fits. Every tenth
+            // case changes no column, and a column removed in `above` is
+            // removed in `fitting` too, as widths never go down as the
+            // level rises.
+            let mut seed = 12345u64;
+            let mut next = |below: usize| {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (seed >> 33) as usize % below
+            };
+            for case in 0..200 {
+                let above: Vec<Column> = (0..5)
+                    .map(|_| match next(4) {
+                        0 => Column::Removed,
+                        _ => Column::Shown { width: 1 + next(8) },
+                    })
+                    .collect();
+                let fitting: Vec<Column> = above
+                    .iter()
+                    .map(|column| match (column, case % 10, next(3)) {
+                        (Column::Removed, _, _) | (_, 0, _) | (_, _, 0) => *column,
+                        (_, _, 1) => Column::Removed,
+                        _ => Column::Shown {
+                            width: 1 + next(column.width()),
+                        },
+                    })
+                    .collect();
+                let gap_size = next(3);
+                let width = |layout: &[Column]| {
+                    ColumnSizingConfigBuilder::<5>::new()
+                        .gap_size(gap_size)
+                        .build()
+                        .fitted_width(layout.iter().map(Column::width))
+                };
+                for terminal_width in width(&fitting)..=width(&above) {
+                    let config = ColumnSizingConfigBuilder::<5>::new()
+                        .gap_size(gap_size)
+                        .terminal_width(terminal_width)
+                        .build();
+                    assert_eq!(
+                        brute_force(&config, &above, &fitting),
+                        fewest_changes(&config, above.clone(), &fitting),
+                        "{above:?} to {fitting:?} into {terminal_width}, gap {gap_size}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn subsets_come_by_size_in_lexicographic_order() {
+            assert_eq!(vec![Vec::<usize>::new()], subsets(3, 0).collect::<Vec<_>>());
+            assert_eq!(
+                vec![vec![0, 1], vec![0, 2], vec![1, 2]],
+                subsets(3, 2).collect::<Vec<_>>()
+            );
+            assert_eq!(0, subsets(2, 3).count());
+        }
+
+        #[test]
+        fn of_equally_few_shortenings_the_widest_row_wins_over_the_lower_index() {
             // Both columns shorten to 4 at BASIC: column 0 frees 2
             // characters, column 1 frees 1. One is enough at 11, so column
             // 1 goes, though column 0 has the lower index.
@@ -1529,7 +1762,7 @@ mod tests {
                 ColumnSizingConfigBuilder::new()
                     .terminal_width(6 + 1 + 5 - 1)
                     .build(),
-                &[TwoOffers([
+                &[OneOfferEach([
                     OneOffer {
                         text: "aaaaaa",
                         offer: ShortenResult::new(4, Score::BASIC),
@@ -1544,7 +1777,7 @@ mod tests {
         }
 
         #[test]
-        fn of_two_columns_removed_at_one_threshold_the_narrower_goes_first() {
+        fn of_equally_few_removals_the_widest_row_wins_over_the_lower_index() {
             // Both are removed below PERFECT; removing "abc" leaves the
             // wider row, and that fits, though it has the higher index.
             let resized = resize_columns(

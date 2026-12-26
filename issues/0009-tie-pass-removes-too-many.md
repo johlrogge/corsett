@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 ---
 
 # The tie pass removes no more columns than needed
