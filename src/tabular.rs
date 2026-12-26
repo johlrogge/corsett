@@ -449,8 +449,8 @@ fn columns_of<'a, const N: usize>(
 /// exact, so its cost grows exponentially with the number `m` of columns
 /// that tie at one level: it tries every set of each size until one fits,
 /// up to `2^m` layouts, about `C(m, m/2)` at the worst size alone. That
-/// suits terminal-sized rows of around a dozen columns; at 20 tying
-/// columns a call takes tenths of a second, and at 30 it is unusable.
+/// suits terminal-sized rows of around a dozen columns; 20 tying columns
+/// can mean about 185 000 layouts, and 30 about 155 million.
 /// Otherwise the search ends by itself, however many characters must go. Each cell is rendered at its
 /// best offer that fits its column, so a narrow cell in a wide column is
 /// not shortened further than the column needs. Once removals are decided, the shown columns are

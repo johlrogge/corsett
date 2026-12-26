@@ -22,8 +22,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The search for the fewest changes is exact, so its cost grows
   exponentially with the number `m` of columns that tie at one level: up
   to `2^m` layouts, about `C(m, m/2)` at the worst size alone. It suits
-  terminal-sized rows of around a dozen columns; at 20 tying columns a
-  call takes tenths of a second, and at 30 it is unusable.
+  terminal-sized rows of around a dozen columns; 20 tying columns can
+  mean about 185 000 layouts, and 30 about 155 million.
 
 ## [0.4.0] - 2026-12-26
 
