@@ -251,12 +251,17 @@ impl<'a> Cells<'a> {
             .unwrap_or(0)
     }
 
+    /// The column shown at its width at `level`.
+    fn shown_at(&self, level: Level) -> Column {
+        Column::Shown {
+            width: self.width_at(level.score),
+        }
+    }
+
     fn at(&self, level: Level) -> Column {
         match self.removed_below {
             Some(removed_below) if level < removed_below => Column::Removed,
-            _ => Column::Shown {
-                width: self.width_at(level.score),
-            },
+            _ => self.shown_at(level),
         }
     }
 
@@ -264,9 +269,7 @@ impl<'a> Cells<'a> {
     /// removed, a shown one takes its width at `level`.
     fn regrown(&self, column: Column, level: Level) -> Column {
         match column {
-            Column::Shown { .. } => Column::Shown {
-                width: self.width_at(level.score),
-            },
+            Column::Shown { .. } => self.shown_at(level),
             Column::Removed => Column::Removed,
         }
     }
@@ -348,13 +351,22 @@ fn shorten_columns<const N: usize>(
     layout
 }
 
+/// The first search: the layout of `columns` at their own levels, which
+/// decides which columns are removed.
+fn decide_removals<const N: usize>(
+    config: &ColumnSizingConfig<N>,
+    columns: &[Cells],
+) -> Vec<Column> {
+    shorten_columns(config, |level| layout_at(columns, level))
+}
+
 /// The layout of `columns`: the first search decides which columns are
 /// removed, and, when it removes any, a second one searches the shown
 /// columns again with those removals fixed, so the room they free goes
 /// back to the shown columns. Without removals, the second search would
 /// find the same layout.
 fn fit_columns<const N: usize>(config: &ColumnSizingConfig<N>, columns: &[Cells]) -> Vec<Column> {
-    let removals = shorten_columns(config, |level| layout_at(columns, level));
+    let removals = decide_removals(config, columns);
     if !removals.contains(&Column::Removed) {
         return removals;
     }
@@ -1112,28 +1124,66 @@ mod tests {
                 );
             }
 
+            /// The pass-1 and grown layouts of `rows` at each width from 0
+            /// to 30, after checking that growing back keeps the removals,
+            /// narrows no shown column, and fits whenever pass 1 did.
+            fn assert_grows_back<const N: usize>(
+                policies: [RemovalPolicy; N],
+                rows: &[[String; N]],
+            ) -> Vec<Vec<Column>> {
+                (0..=30)
+                    .map(|terminal_width| {
+                        let config = ColumnSizingConfigBuilder::new()
+                            .removal_policies(policies)
+                            .gap_size(1)
+                            .terminal_width(terminal_width)
+                            .build();
+                        let columns = columns_of(&config, rows);
+                        let removals = decide_removals(&config, &columns);
+                        let grown = fit_columns(&config, &columns);
+                        assert!(
+                            !config.fits(&removals) || config.fits(&grown),
+                            "at {terminal_width}: {grown:?} does not fit"
+                        );
+                        for (before, after) in removals.iter().zip(&grown) {
+                            match (before, after) {
+                                (Column::Removed, Column::Removed) => {}
+                                (
+                                    Column::Shown { width: before },
+                                    Column::Shown { width: after },
+                                ) => assert!(
+                                    after >= before,
+                                    "at {terminal_width}: {after} < {before}"
+                                ),
+                                _ => panic!("at {terminal_width}: {before:?} became {after:?}"),
+                            }
+                        }
+                        removals
+                    })
+                    .collect()
+            }
+
             #[test]
             fn growing_back_keeps_the_removals_and_narrows_nothing() {
-                let rows = two_long_and_abc();
-                for terminal_width in 0..=30 {
-                    let config = ColumnSizingConfigBuilder::new()
-                        .removal_policies(TWO_NEVER_AND_SUBSTANTIAL)
-                        .gap_size(1)
-                        .terminal_width(terminal_width)
-                        .build();
-                    let columns = columns_of(&config, &rows);
-                    let removals = shorten_columns(&config, |level| layout_at(&columns, level));
-                    let grown = fit_columns(&config, &columns);
-                    for (before, after) in removals.iter().zip(&grown) {
-                        match (before, after) {
-                            (Column::Removed, Column::Removed) => {}
-                            (Column::Shown { width: before }, Column::Shown { width: after }) => {
-                                assert!(after >= before, "at {terminal_width}: {after} < {before}")
-                            }
-                            _ => panic!("at {terminal_width}: {before:?} became {after:?}"),
-                        }
-                    }
-                }
+                assert_grows_back(TWO_NEVER_AND_SUBSTANTIAL, &two_long_and_abc());
+            }
+
+            #[test]
+            fn growing_back_keeps_removals_the_tie_pass_chose() {
+                // "abcdef" and "abc" are both removed below SUBSTANTIAL, so
+                // the tie pass decides which go; at some width only one does.
+                let removals = assert_grows_back(
+                    [
+                        RemovalPolicy::Never,
+                        RemovalPolicy::BelowScore(Score::SUBSTANTIAL),
+                        RemovalPolicy::BelowScore(Score::SUBSTANTIAL),
+                        RemovalPolicy::BelowScore(Score::INFORMATIVE),
+                    ],
+                    &[["aaaaaaaaaa", "abcdef", "abc", "bbbbbbbbbb"].map(str::to_owned)],
+                );
+                assert!(removals.iter().any(|layout| {
+                    (layout[1] == Column::Removed) != (layout[2] == Column::Removed)
+                }));
             }
 
             #[test]
