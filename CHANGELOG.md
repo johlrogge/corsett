@@ -4,6 +4,22 @@ All notable changes to corsett are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and corsett
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- #9: `resize_columns` removes no more columns than it needs to fit.
+  Between the level that fits and the one above it, it takes the fewest
+  changes that make the row fit, then the set leaving the widest row,
+  then the lowest column indexes; before, it took the changes one at a
+  time, smallest first, until the row fitted. For example, `"x"`, `"ab"`,
+  `"cd"` and `"efghij"` at gap 0 and width 5, all but the first
+  `BelowScore(PERFECT)`, give `["x", "ab", "cd", ""]` where 0.4.0 gave
+  `["x", "", "", ""]`.
+- Shortenings that tie follow the same rule: three columns that each
+  shorten by 1, 1 and 5 at one score, against a need of 5, now shorten
+  only the third, where 0.4.0 shortened all three.
+
 ## [0.4.0] - 2026-12-26
 
 ### Fixed
@@ -145,6 +161,7 @@ The first release.
   goes below one character per non-empty segment.
 - Fix: path columns shrank by only one character in `resize_columns`.
 
+[Unreleased]: https://github.com/johlrogge/corsett/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/johlrogge/corsett/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/johlrogge/corsett/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/johlrogge/corsett/compare/v0.1.0...v0.2.0
