@@ -4,6 +4,19 @@ All notable changes to corsett are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and corsett
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `resize_columns` hands the room a removal frees back to the shown
+  columns (#7). Once the search has decided which columns are removed,
+  the shown columns are searched again with those removals fixed, and
+  the room goes back evenly by score. Outputs change only where a column
+  was removed: the same columns are removed, and the shown ones are as
+  wide or wider. For example, a `Never` `"hello"` and a
+  `BelowScore(SUBSTANTIAL)` `"world"` at width 5 give `["hello", ""]`
+  where 0.3.0 gave `["hell", ""]`.
+
 ## [0.3.0] - 2026-12-25
 
 ### Changed
@@ -132,6 +145,7 @@ The first release.
   goes below one character per non-empty segment.
 - Fix: path columns shrank by only one character in `resize_columns`.
 
+[Unreleased]: https://github.com/johlrogge/corsett/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/johlrogge/corsett/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/johlrogge/corsett/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/johlrogge/corsett/releases/tag/v0.1.0
