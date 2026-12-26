@@ -445,8 +445,13 @@ fn columns_of<'a, const N: usize>(
 /// score. Of the columns that would lose the same, it shortens or removes
 /// the fewest that make the row fit; among sets of that size, the one
 /// leaving the widest row, then the one with the lowest column indexes.
-/// Shortenings and removals tie by the same rule. The search ends by
-/// itself, however many characters must go. Each cell is rendered at its
+/// Shortenings and removals tie by the same rule. Finding the fewest is
+/// exact, so its cost grows exponentially with the number `m` of columns
+/// that tie at one level: it tries every set of each size until one fits,
+/// up to `2^m` layouts, about `C(m, m/2)` at the worst size alone. That
+/// suits terminal-sized rows of around a dozen columns; at 20 tying
+/// columns a call takes tenths of a second, and at 30 it is unusable.
+/// Otherwise the search ends by itself, however many characters must go. Each cell is rendered at its
 /// best offer that fits its column, so a narrow cell in a wide column is
 /// not shortened further than the column needs. Once removals are decided, the shown columns are
 /// searched again with them fixed, and the room the removals free goes
@@ -1612,11 +1617,12 @@ mod tests {
 
         #[test]
         fn of_equally_few_changes_the_widest_row_that_fits_is_taken() {
-            // 14 into 10: removing "abcd" leaves 10, "abcdef" 8, so "abcd"
-            // goes though it has the lower index.
+            // 14 into 10: removing "abcdef" leaves 8, "abcd" 10, and "abc"
+            // alone, 11, does not fit. So "abcd" goes, though "abcdef" has
+            // the lower index.
             assert_eq!(
-                ["x", "abc", "", "abcdef"].map(str::to_owned),
-                remove_from(10, ["x", "abc", "abcd", "abcdef"])
+                ["x", "abcdef", "", "abc"].map(str::to_owned),
+                remove_from(10, ["x", "abcdef", "abcd", "abc"])
             );
         }
 
@@ -1687,7 +1693,11 @@ mod tests {
         #[test]
         fn the_search_agrees_with_trying_every_set() {
             // A fixed linear congruential sequence makes small layouts,
-            // with removals and gaps, at every width they can be fitted to.
+            // with removals and gaps, at every width they can be fitted
+            // to, up to the one where `above` already fits. Every tenth
+            // case changes no column, and a column removed in `above` is
+            // removed in `fitting` too, as widths never go down as the
+            // level rises.
             let mut seed = 12345u64;
             let mut next = |below: usize| {
                 seed = seed
@@ -1695,15 +1705,18 @@ mod tests {
                     .wrapping_add(1442695040888963407);
                 (seed >> 33) as usize % below
             };
-            for _ in 0..200 {
+            for case in 0..200 {
                 let above: Vec<Column> = (0..5)
-                    .map(|_| Column::Shown { width: 1 + next(8) })
+                    .map(|_| match next(4) {
+                        0 => Column::Removed,
+                        _ => Column::Shown { width: 1 + next(8) },
+                    })
                     .collect();
                 let fitting: Vec<Column> = above
                     .iter()
-                    .map(|column| match next(3) {
-                        0 => *column,
-                        1 => Column::Removed,
+                    .map(|column| match (column, case % 10, next(3)) {
+                        (Column::Removed, _, _) | (_, 0, _) | (_, _, 0) => *column,
+                        (_, _, 1) => Column::Removed,
                         _ => Column::Shown {
                             width: 1 + next(column.width()),
                         },
@@ -1716,7 +1729,7 @@ mod tests {
                         .build()
                         .fitted_width(layout.iter().map(Column::width))
                 };
-                for terminal_width in width(&fitting)..width(&above) {
+                for terminal_width in width(&fitting)..=width(&above) {
                     let config = ColumnSizingConfigBuilder::<5>::new()
                         .gap_size(gap_size)
                         .terminal_width(terminal_width)
@@ -1741,7 +1754,7 @@ mod tests {
         }
 
         #[test]
-        fn the_change_leaving_the_widest_row_goes_first_whatever_its_index() {
+        fn of_equally_few_shortenings_the_widest_row_wins_over_the_lower_index() {
             // Both columns shorten to 4 at BASIC: column 0 frees 2
             // characters, column 1 frees 1. One is enough at 11, so column
             // 1 goes, though column 0 has the lower index.
@@ -1764,7 +1777,7 @@ mod tests {
         }
 
         #[test]
-        fn of_two_columns_removed_at_one_threshold_the_narrower_goes_first() {
+        fn of_equally_few_removals_the_widest_row_wins_over_the_lower_index() {
             // Both are removed below PERFECT; removing "abc" leaves the
             // wider row, and that fits, though it has the higher index.
             let resized = resize_columns(

@@ -19,6 +19,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Shortenings that tie follow the same rule: three columns that each
   shorten by 1, 1 and 5 at one score, against a need of 5, now shorten
   only the third, where 0.4.0 shortened all three.
+- The search for the fewest changes is exact, so its cost grows
+  exponentially with the number `m` of columns that tie at one level: up
+  to `2^m` layouts, about `C(m, m/2)` at the worst size alone. It suits
+  terminal-sized rows of around a dozen columns; at 20 tying columns a
+  call takes tenths of a second, and at 30 it is unusable.
 
 ## [0.4.0] - 2026-12-26
 
