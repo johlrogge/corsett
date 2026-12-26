@@ -1,5 +1,5 @@
 ---
-status: open
+status: doing
 ---
 
 # Columns grow back into room a removed column frees
